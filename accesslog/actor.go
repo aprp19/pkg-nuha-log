@@ -70,7 +70,8 @@ func pathParamsFromContext(c echo.Context) map[string]interface{} {
 }
 
 func captureActorFromRequest(c echo.Context) Actor {
-	actor := mergeActor(Actor{}, actorFromEchoContext(c))
+	actor := mergeActor(Actor{}, actorFromEchoJWT(c))
+	actor = mergeActor(actor, actorFromEchoContext(c))
 	actor = mergeActor(actor, actorFromClaims(claimsFromEcho(c)))
 
 	if body := requestBodyFromContext(c); body != nil {

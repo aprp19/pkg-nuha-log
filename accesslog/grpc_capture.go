@@ -141,7 +141,8 @@ func captureActorFromGRPCContext(ctx context.Context, c *Client) Actor {
 }
 
 func defaultGRPCActorExtractor(ctx context.Context) Actor {
-	actor := mergeActor(Actor{}, actorFromContextKeys(ctx))
+	actor := mergeActor(Actor{}, actorFromGRPCJWT(ctx))
+	actor = mergeActor(actor, actorFromContextKeys(ctx))
 	actor = mergeActor(actor, actorFromClaims(claimsFromContext(ctx)))
 
 	if md, ok := metadata.FromIncomingContext(ctx); ok {

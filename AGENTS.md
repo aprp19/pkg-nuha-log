@@ -174,11 +174,24 @@ Producer services can use `go get github.com/aprp19/pkg-nuha-log@latest` after t
 - [ ] HTTP and/or gRPC call produces `POST /api/logs` → `202 Accepted`
 - [ ] Event has `service`, `module`, `handler`, `path`, `transport`
 
-## Actor extraction (nuha-auth aligned)
+## Actor extraction (nuha-auth aligned, v0.3.1+)
 
-Actor fields follow nuha-auth JWT claims (`userID`, `email`, `name`) and auth middleware context. UUID comes from response enrichment (`data.user.uid` or `.uuid`), not JWT.
+**Primary source:** nuha-auth JWT payload parsed from the Bearer token (`jwt.ParseUnverified` — **logging only**; auth middleware must still validate signatures).
 
-Override with `ClientConfig.ActorExtractor` for custom context keys.
+| Transport | Token source |
+|-----------|--------------|
+| gRPC | Incoming metadata `authorization: Bearer <token>` |
+| HTTP | `Authorization` header, then `nuha_session` / `session` cookies |
+
+Claims mapped to actor: `userID` → `user_id`, `email` → `user_email`, `name` → `user_name`.
+
+**Merge order:** JWT claims (primary) → context keys (`userID`, `email`, `name`) → request body hints → response enrichment → tenant metadata.
+
+**UUID** comes from response enrichment (`data.user.uid` or `.uuid`), not JWT.
+
+**Do NOT** use `ParseUnverified` for authorization — only accesslog actor capture may parse the token payload without signature verification.
+
+Override with `ClientConfig.ActorExtractor` for exotic auth (payment static token, chatbot cookie-only sessions, custom context keys).
 
 ## Distributed trace correlation (v0.3.0+)
 
