@@ -138,10 +138,24 @@ When Echo's global HTTPErrorHandler formats 500 JSON outside the wrapper, call `
 
 ## Release checklist
 
-On every **major** release (changes to `AccessLogEvent` / `AccessLogError` in `accesslog/event.go`, or semver minor/major bump):
+On every release (patch, minor, or major):
 
 1. Tag and push pkg-nuha-log (e.g. `v0.2.0`)
-2. **Always bump hub-ingestion-service and hub-consumer-service** — both import `AccessLogEvent` directly; an older version silently drops new JSON fields at bind time
+2. **Prime proxy.golang.org and sum.golang.org** — new tags are not auto-cached; run from any directory *except* this repo (cannot `go get` the main module from itself):
+   ```bash
+   go get github.com/aprp19/pkg-nuha-log@vX.Y.Z
+   ```
+   Verify both return 200 before updating consumers:
+   - `https://proxy.golang.org/github.com/aprp19/pkg-nuha-log/@v/vX.Y.Z.info`
+   - `https://sum.golang.org/lookup/github.com/aprp19/pkg-nuha-log@vX.Y.Z`
+
+   If a version was requested before the tag existed, the proxy may cache a 404 for up to ~30 minutes — wait and retry, or temporarily use `GOPROXY=direct`.
+
+   A GitHub Action (`.github/workflows/prime-go-proxy.yml`) runs this automatically on tag push.
+
+On every **major** release (changes to `AccessLogEvent` / `AccessLogError` in `accesslog/event.go`, or semver minor/major bump):
+
+3. **Always bump hub-ingestion-service and hub-consumer-service** — both import `AccessLogEvent` directly; an older version silently drops new JSON fields at bind time
    ```bash
    cd hub-ingestion-service
    go get github.com/aprp19/pkg-nuha-log@vX.Y.Z
@@ -151,10 +165,10 @@ On every **major** release (changes to `AccessLogEvent` / `AccessLogError` in `a
    go get github.com/aprp19/pkg-nuha-log@vX.Y.Z
    go mod tidy && go build ./...
    ```
-3. Update hub-ingestion-service and hub-consumer-service README/AGENTS/setup scripts to match the new contract
-4. Deploy hub-ingestion-service and hub-consumer-service **before or with** producer service upgrades
-5. Verify `POST /api/logs` accepts a sample event with new fields → `202 Accepted`
-6. Verify consumer persists nested `error` object to MongoDB (or run `go test ./...` in hub-consumer-service)
+4. Update hub-ingestion-service and hub-consumer-service README/AGENTS/setup scripts to match the new contract
+5. Deploy hub-ingestion-service and hub-consumer-service **before or with** producer service upgrades
+6. Verify `POST /api/logs` accepts a sample event with new fields → `202 Accepted`
+7. Verify consumer persists nested `error` object to MongoDB (or run `go test ./...` in hub-consumer-service)
 
 Patch releases that only fix producer-side behavior (no JSON shape change) may skip the ingestion/consumer bumps.
 

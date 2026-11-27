@@ -1,0 +1,15 @@
+name: Prime Go proxy
+on:
+  push:
+    tags: ["v*"]
+jobs:
+  prime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - run: go get github.com/aprp19/pkg-nuha-log@${{ github.ref_name }}
+      - run: |
+          curl -sf "https://proxy.golang.org/github.com/aprp19/pkg-nuha-log/@v/${{ github.ref_name }}.info"
+          curl -sf "https://sum.golang.org/lookup/github.com/aprp19/pkg-nuha-log@${{ github.ref_name }}"
