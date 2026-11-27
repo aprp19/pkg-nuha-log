@@ -186,7 +186,9 @@ On failed requests (`status_code >= 400` or handler returned an error), the even
 | `context` | Auto-captured from `logger.Error().Str()` fields (v0.2.1+) or explicit `SetErrorContext` / `LogError` |
 | `response` | JSON error payload sent to the client (buffered body, `SetErrorResponse`, or `echo.HTTPError` map message) |
 
-Import **`github.com/aprp19/pkg-nuha-log/logger`** (not raw `zerolog`) so Error logs inside a request are auto-captured by the accesslog interceptor/wrapper.
+Import **`github.com/aprp19/pkg-nuha-log/logger`** (not raw `zerolog`) so Error logs inside a request are auto-captured by the accesslog interceptor/wrapper. Hub producers typically delegate via `pkg/logger.Error = nuhalog.Error`.
+
+**5xx-only policy:** use `logger.Error` for server-side failures (HTTP status `>= 500`, gRPC `codes.Internal` / `Unknown`). Avoid `logger.Error` on expected 4xx validation/auth responses so `error.message` / `error.context` stay meaningful in hub-logs UI.
 
 **Recommended handler pattern (no return wrapping):**
 

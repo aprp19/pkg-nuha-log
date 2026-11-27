@@ -24,10 +24,10 @@ Add this module to the target service via `go get`. Wire HTTP and/or gRPC interc
    go get github.com/aprp19/pkg-nuha-log@v0.1.0
    ```
 
-   For distributed trace correlation (v0.3.0+):
+   Current hub producers should pin **v0.3.1+** (trace correlation + JWT actor extraction):
 
    ```bash
-   go get github.com/aprp19/pkg-nuha-log@v0.3.0
+   go get github.com/aprp19/pkg-nuha-log@v0.3.1
    ```
 
 2. Import in Go code:
@@ -89,7 +89,11 @@ grpcServer := grpc.NewServer(
 |---------|------------|
 | crm-gateway-service | `"gateway"` |
 | crm-organization-service | `"organization"` |
+| hub-gateway-service | per route module (e.g. recruitment) + gRPC `"gateway"` |
+| hub-organization-service | `"organization"` |
 | hub-user-service | `"user"` |
+| hub-logs-service | `"logs"` |
+| nuha-auth (Go module `hub-auth`) | `"auth"` |
 
 ## CRM-specific patterns
 
@@ -135,6 +139,78 @@ Explicit opt-in still works: `accesslog.LogError`, `SetErrorMessage`, `SetErrorR
 When Echo's global HTTPErrorHandler formats 500 JSON outside the wrapper, call `accesslog.SetErrorResponse(c, payload)` from the error handler.
 
 **Migration from v0.1.x:** `error_message` → `error.cause` / `error.message`; error JSON → `error.response`.
+
+### Producer logger wiring (hub services, v0.3.1+)
+
+Accesslog must be registered **and** application code must use `github.com/aprp19/pkg-nuha-log/logger` for `Error()` logs during a request (or a `pkg/logger` wrapper that delegates `Error` to it). Info/Warn/Debug can stay on raw zerolog.
+
+**1. `pkg/logger/logger.go` wrapper (recommended)**
+
+```go
+import nuhalog "github.com/aprp19/pkg-nuha-log/logger"
+
+var (
+    Info  = log.Info
+    Error = nuhalog.Error
+    Warn  = log.Warn
+    Debug = log.Debug
+    Fatal = log.Fatal
+)
+```
+
+**Alternative:** import `github.com/aprp19/pkg-nuha-log/logger` directly in handlers (used in hub-user-service).
+
+**2. HTTP 5xx baseline — `pkg/utils.ErrorResponse`**
+
+Auto-capture human-readable `error.message` for server failures without logging every 4xx:
+
+```go
+func ErrorResponse(ctx echo.Context, statusCode int, message, reason, codeStatus string) error {
+    if statusCode >= 500 {
+        logger.Error().Str("reason", reason).Msg(message)
+    }
+    // ... build JSON envelope ...
+}
+```
+
+Do **not** call `logger.Error` for 400/404/401 client errors — avoids polluting `error.context` on expected validation failures.
+
+**3. gRPC Internal / Unknown only**
+
+Before `status.Error(codes.Internal, ...)` (when `err != nil`):
+
+```go
+logger.Error().Err(err).Str("user_uid", req.UserUid).Msg("failed to get user profile")
+return nil, status.Error(codes.Internal, "failed to get user profile")
+```
+
+Do **not** log before `InvalidArgument`, `NotFound`, `Unauthenticated`, etc.
+
+**4. Paths that bypass `ErrorResponse`**
+
+Handlers that return `ctx.JSON(http.StatusInternalServerError, ...)` must call `logger.Error().Err(err).Msg(...)` explicitly before the JSON write.
+
+**5. Hub producer status (logger + 5xx capture)**
+
+| Service | `Error` wiring | 5xx `ErrorResponse` | gRPC Internal logging |
+|---------|----------------|---------------------|------------------------|
+| hub-gateway-service | `pkg/logger` → nuhalog | yes | as needed per handler |
+| hub-organization-service | `pkg/logger` → nuhalog | yes | yes (`grpc/server.go`) |
+| hub-user-service | direct `pkg-nuha-log/logger` | yes | yes (`grpc/server.go`) |
+| hub-logs-service | `pkg/logger` → nuhalog | yes | as needed |
+| nuha-auth | `pkg/logger` → nuhalog | yes (`statusCode >= 500`) | yes (`google-auth/grpc`) |
+| hub-ingestion-service | N/A (consumer) | N/A | N/A |
+| hub-consumer-service | N/A (consumer) | N/A | N/A |
+| crm-* producers | deferred | — | — |
+
+crm-gateway-service still uses raw `zerolog` for `pkg/logger.Error` until migrated separately.
+
+### Logger verification (producers)
+
+- [ ] Failed **500** HTTP request → event has `error.message`, `error.response`, and optional `error.context` from `logger.Error().Str(...)`
+- [ ] Failed **400** HTTP request → `error.cause` / response body only; **no** auto-captured `error.message` from logger (unless explicitly set)
+- [ ] gRPC **Internal** → `error.message` populated from `logger.Error().Msg()` before return
+- [ ] `go build ./...` in the service
 
 ## Release checklist
 
@@ -187,6 +263,8 @@ Producer services can use `go get github.com/aprp19/pkg-nuha-log@latest` after t
 - [ ] `HUB_INGESTION_URL` points to running hub-ingestion-service
 - [ ] HTTP and/or gRPC call produces `POST /api/logs` → `202 Accepted`
 - [ ] Event has `service`, `module`, `handler`, `path`, `transport`
+- [ ] Producers: `pkg/logger.Error` (or direct import) delegates to `pkg-nuha-log/logger`
+- [ ] Producers: 5xx path emits nested `error.message` (see logger verification above)
 
 ## Actor extraction (nuha-auth aligned, v0.3.1+)
 
