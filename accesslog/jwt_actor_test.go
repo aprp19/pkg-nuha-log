@@ -2,28 +2,30 @@ package accesslog
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/labstack/echo/v4"
 	"google.golang.org/grpc/metadata"
 )
 
-func testNuhaAuthToken(t *testing.T, claims jwt.MapClaims) string {
+// testNuhaAuthToken builds a JWT with a placeholder signature.
+func testNuhaAuthToken(t *testing.T, claims map[string]interface{}) string {
 	t.Helper()
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	signed, err := token.SignedString([]byte("test-secret"))
+	payload, err := json.Marshal(claims)
 	if err != nil {
-		t.Fatalf("SignedString: %v", err)
+		t.Fatal(err)
 	}
-	return signed
+	encode := base64.RawURLEncoding.EncodeToString
+	return encode([]byte(`{"alg":"HS256","typ":"JWT"}`)) + "." + encode(payload) + "." + encode([]byte("signature"))
 }
 
 func TestActorFromJWTTokenNuhaAuthStyle(t *testing.T) {
-	token := testNuhaAuthToken(t, jwt.MapClaims{
+	token := testNuhaAuthToken(t, map[string]interface{}{
 		"userID": float64(7),
 		"email":  "admin@example.com",
 		"name":   "Admin User",
@@ -44,7 +46,7 @@ func TestActorFromJWTTokenNuhaAuthStyle(t *testing.T) {
 }
 
 func TestActorFromJWTTokenFloat64UserID(t *testing.T) {
-	token := testNuhaAuthToken(t, jwt.MapClaims{
+	token := testNuhaAuthToken(t, map[string]interface{}{
 		"userID": float64(42),
 		"email":  "user@example.com",
 	})
@@ -66,7 +68,7 @@ func TestActorFromJWTTokenMissingOrMalformed(t *testing.T) {
 }
 
 func TestExtractBearerTokenFromGRPC(t *testing.T) {
-	token := testNuhaAuthToken(t, jwt.MapClaims{
+	token := testNuhaAuthToken(t, map[string]interface{}{
 		"userID": float64(9),
 		"email":  "grpc@example.com",
 		"name":   "GRPC User",
@@ -90,7 +92,7 @@ func TestExtractBearerTokenFromGRPC(t *testing.T) {
 }
 
 func TestExtractBearerTokenFromEchoAuthorization(t *testing.T) {
-	token := testNuhaAuthToken(t, jwt.MapClaims{
+	token := testNuhaAuthToken(t, map[string]interface{}{
 		"userID": float64(11),
 		"email":  "http@example.com",
 	})
@@ -108,7 +110,7 @@ func TestExtractBearerTokenFromEchoAuthorization(t *testing.T) {
 }
 
 func TestExtractBearerTokenFromEchoSessionCookie(t *testing.T) {
-	token := testNuhaAuthToken(t, jwt.MapClaims{
+	token := testNuhaAuthToken(t, map[string]interface{}{
 		"userID": float64(12),
 		"email":  "cookie@example.com",
 	})
@@ -126,7 +128,7 @@ func TestExtractBearerTokenFromEchoSessionCookie(t *testing.T) {
 }
 
 func TestCaptureActorFromRequestJWTPrimary(t *testing.T) {
-	token := testNuhaAuthToken(t, jwt.MapClaims{
+	token := testNuhaAuthToken(t, map[string]interface{}{
 		"userID": float64(99),
 		"email":  "jwt-primary@example.com",
 		"name":   "JWT Primary",
@@ -151,7 +153,7 @@ func TestCaptureActorFromRequestJWTPrimary(t *testing.T) {
 }
 
 func TestDefaultGRPCActorExtractorJWTPrimary(t *testing.T) {
-	token := testNuhaAuthToken(t, jwt.MapClaims{
+	token := testNuhaAuthToken(t, map[string]interface{}{
 		"userID": float64(55),
 		"email":  "grpc-default@example.com",
 	})

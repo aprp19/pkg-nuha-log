@@ -10,7 +10,7 @@ Add this module to the target service via `go get`. Wire HTTP and/or gRPC interc
 
 ## Prerequisites
 
-- Go 1.21+
+- Go 1.25+
 - hub-ingestion-service running and reachable
 - Env vars: `HUB_INGESTION_URL`, optional `INGEST_API_KEY`
 - Target service has Echo (HTTP) and/or gRPC server
@@ -18,16 +18,10 @@ Add this module to the target service via `go get`. Wire HTTP and/or gRPC interc
 
 ## Install checklist
 
-1. Add the module to the target service:
+1. Add the module to the target service (**v0.4.0+**; deploy the pipeline services first, see [docs/UPGRADE-v0.4.0.md](docs/UPGRADE-v0.4.0.md)):
 
    ```bash
-   go get github.com/aprp19/pkg-nuha-log@v0.1.0
-   ```
-
-   Current hub producers should pin **v0.3.1+** (trace correlation + JWT actor extraction):
-
-   ```bash
-   go get github.com/aprp19/pkg-nuha-log@v0.3.1
+   go get github.com/aprp19/pkg-nuha-log@v0.4.0
    ```
 
 2. Import in Go code:
@@ -47,8 +41,15 @@ logClient := accesslog.NewClient(accesslog.ClientConfig{
     IngestionURL: os.Getenv("HUB_INGESTION_URL"),
     ServiceName:  "crm-organization-service",
     IngestAPIKey: os.Getenv("INGEST_API_KEY"),
+    Source: accesslog.Source{
+        Environment: os.Getenv("APP_ENV"),
+        Deployment:  os.Getenv("DEPLOYMENT_MODE"), // "saas" or "onpremise"
+        InstanceID:  os.Getenv("INSTANCE_ID"),
+    },
 })
 ```
+
+After the servers stop, call `logClient.Shutdown(ctx)` to flush queued events. All other options (auth, redaction, capture, filtering, delivery) are listed in [accesslog/README.md](accesslog/README.md#configuration-options).
 
 ### 2. Wrap routes per module
 
@@ -117,7 +118,7 @@ For messages implementing `GetRequestCode() string`:
 
 Events POST to `{HUB_INGESTION_URL}/api/logs` as JSON (`AccessLogEvent`). See [accesslog/README.md](accesslog/README.md) for field reference.
 
-Sensitive keys redacted: `password`, `token`, `access_token`, `refresh_token`, `authorization`, `access_code`, `document_token`.
+Sensitive keys (passwords, tokens, secrets, cookies, OTPs and more) are redacted; extend with `ClientConfig.RedactKeys`. Full list: [accesslog/README.md](accesslog/README.md#sensitive-data-redaction).
 
 ## Structured error capture
 
@@ -229,24 +230,15 @@ On every release (patch, minor, or major):
 
    A GitHub Action (`.github/workflows/prime-go-proxy.yml`) runs this automatically on tag push.
 
-On every **major** release (changes to `AccessLogEvent` / `AccessLogError` in `accesslog/event.go`, or semver minor/major bump):
+On every release that changes `AccessLogEvent` / `AccessLogError` in `accesslog/event.go`:
 
-3. **Always bump hub-ingestion-service and hub-consumer-service** — both import `AccessLogEvent` directly; an older version silently drops new JSON fields at bind time
-   ```bash
-   cd hub-ingestion-service
-   go get github.com/aprp19/pkg-nuha-log@vX.Y.Z
-   go mod tidy && go build ./...
+3. Add the field to the event struct and INSERT in **hub-consumer-service** (`repository/access_log_event.go`, `access_log_writer.go`)
+4. In **hub-logs-service**, add the column in a new `internal/schema/clickhouse/NNN_*.sql` file (and `scripts/clickhouse/`), then scan, map and expose it
+5. Update **fe-hub-logs** to show it
+6. Deploy hub-logs-service, then hub-consumer-service, then producers
+7. Verify `POST /api/logs` with a sample event → `202 Accepted`, and that the field appears in the UI
 
-   cd ../hub-consumer-service
-   go get github.com/aprp19/pkg-nuha-log@vX.Y.Z
-   go mod tidy && go build ./...
-   ```
-4. Update hub-ingestion-service and hub-consumer-service README/AGENTS/setup scripts to match the new contract
-5. Deploy hub-ingestion-service and hub-consumer-service **before or with** producer service upgrades
-6. Verify `POST /api/logs` accepts a sample event with new fields → `202 Accepted`
-7. Verify consumer persists nested `error` object to MongoDB (or run `go test ./...` in hub-consumer-service)
-
-Patch releases that only fix producer-side behavior (no JSON shape change) may skip the ingestion/consumer bumps.
+hub-ingestion-service forwards events unchanged and imports nothing from this module.
 
 Producer services can use `go get github.com/aprp19/pkg-nuha-log@latest` after tagging.
 
@@ -256,6 +248,7 @@ Producer services can use `go get github.com/aprp19/pkg-nuha-log@latest` after t
 - Block handlers waiting for ingest response (send is async fire-and-forget)
 - Log raw file chunk content in streaming RPCs
 - Put business logic inside interceptors
+- Decode, derive from or validate event bodies in this package; that belongs to hub-logs-service
 
 ## Verification checklist
 
@@ -277,13 +270,13 @@ Producer services can use `go get github.com/aprp19/pkg-nuha-log@latest` after t
 
 Claims mapped to actor: `userID` → `user_id`, `email` → `user_email`, `name` → `user_name`.
 
-**Merge order:** JWT claims (primary) → context keys (`userID`, `email`, `name`) → request body hints → response enrichment → tenant metadata.
+**Merge order (default):** JWT claims (primary) → context keys (`userID`, `email`, `name`) → tenant headers. This package does not read bodies; hub-logs-service derives actor fields from them. Set `Actor.Priority: accesslog.ActorPriorityContext` to trust auth middleware first.
 
-**UUID** comes from response enrichment (`data.user.uid` or `.uuid`), not JWT.
+**UUID** comes from `Actor.UUIDClaims`, or is derived by hub-logs-service from `data.user.uid` / `.uuid`.
 
 **Do NOT** use `ParseUnverified` for authorization — only accesslog actor capture may parse the token payload without signature verification.
 
-Override with `ClientConfig.ActorExtractor` for exotic auth (payment static token, chatbot cookie-only sessions, custom context keys).
+Adjust names, token sources or signature verification with `ClientConfig.Actor`. For exotic auth (payment static token, chatbot cookie-only sessions) use `HTTPActorExtractor` (replaces HTTP extraction) or `ActorExtractor` (replaces gRPC extraction; on HTTP its non-empty fields win).
 
 ## Distributed trace correlation (v0.3.0+)
 

@@ -2,6 +2,7 @@ package accesslog
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/aprp19/pkg-nuha-log/internal/activityctx"
 	"github.com/aprp19/pkg-nuha-log/logger"
@@ -10,8 +11,8 @@ import (
 )
 
 const (
-	accessLogErrorMessageKey = "_accesslog_error_message"
-	accessLogErrorContextKey = "_accesslog_error_context"
+	accessLogErrorMessageKey  = "_accesslog_error_message"
+	accessLogErrorContextKey  = "_accesslog_error_context"
 	accessLogErrorResponseKey = "_accesslog_error_response"
 )
 
@@ -28,7 +29,7 @@ func SetErrorMessage(c echo.Context, msg string) {
 		return
 	}
 	if bag, ok := activityctx.BagFromContext(c.Request().Context()); ok {
-		bag.Message = msg
+		bag.SetMessage(msg)
 		return
 	}
 	c.Set(accessLogErrorMessageKey, msg)
@@ -40,10 +41,7 @@ func SetErrorContext(c echo.Context, key string, value interface{}) {
 		return
 	}
 	if bag, ok := activityctx.BagFromContext(c.Request().Context()); ok {
-		if bag.Context == nil {
-			bag.Context = make(map[string]interface{})
-		}
-		bag.Context[key] = value
+		bag.SetField(key, value)
 		return
 	}
 	existing, _ := c.Get(accessLogErrorContextKey).(map[string]interface{})
@@ -67,7 +65,7 @@ func SetErrorMessageContext(ctx context.Context, msg string) context.Context {
 		return ctx
 	}
 	if bag, ok := activityctx.BagFromContext(ctx); ok {
-		bag.Message = msg
+		bag.SetMessage(msg)
 		return ctx
 	}
 	return context.WithValue(ctx, grpcErrorMessageKey, msg)
@@ -80,10 +78,7 @@ func SetErrorContextContext(ctx context.Context, key string, value interface{}) 
 	}
 
 	if bag, ok := activityctx.BagFromContext(ctx); ok {
-		if bag.Context == nil {
-			bag.Context = make(map[string]interface{})
-		}
-		bag.Context[key] = value
+		bag.SetField(key, value)
 		return ctx
 	}
 
@@ -155,18 +150,22 @@ func resolveErrorMessage(explicit string, ctx context.Context) string {
 		return explicit
 	}
 	if bag, ok := activityctx.BagFromContext(ctx); ok {
-		return bag.Message
+		return bag.Message()
 	}
 	return ""
 }
 
 func resolveErrorContext(explicit map[string]interface{}, ctx context.Context) map[string]interface{} {
 	bag, ok := activityctx.BagFromContext(ctx)
-	if !ok || len(bag.Context) == 0 {
+	if !ok {
+		return explicit
+	}
+	fields := bag.Fields()
+	if len(fields) == 0 {
 		return explicit
 	}
 
-	merged := sanitizeObject(bag.Context)
+	merged := sanitizeObject(fields)
 	if len(explicit) == 0 {
 		return merged
 	}
@@ -313,6 +312,9 @@ func sanitizeErrorResponseValue(v interface{}) interface{} {
 func isResponseBodyEmpty(body interface{}) bool {
 	if body == nil {
 		return true
+	}
+	if raw, ok := body.(json.RawMessage); ok {
+		return len(raw) == 0 || string(raw) == "{}"
 	}
 	if s, ok := body.(string); ok {
 		return s == ""

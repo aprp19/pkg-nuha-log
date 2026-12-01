@@ -2,12 +2,12 @@
 
 > Module root: [../README.md](../README.md) · AI integration: [../AGENTS.md](../AGENTS.md)
 
-Client library for capturing controller-level **activity logs** and sending them to **hub-ingestion-service**. Supports **HTTP (Echo)** and **gRPC (unary + streaming)**.
+Client library that captures controller-level **activity logs** and sends them to **hub-ingestion-service**. It only captures, redacts and transports; **hub-logs-service** reads, derives and validates. Supports **HTTP (Echo)** and **gRPC (unary + streaming)**.
 
 ## Installation
 
 ```bash
-go get github.com/aprp19/pkg-nuha-log@v0.1.0
+go get github.com/aprp19/pkg-nuha-log@v0.4.0
 ```
 
 ```go
@@ -29,7 +29,7 @@ Your Echo handler
  Redpanda → consumer-service
 ```
 
-Logging never blocks your HTTP response. Send failures are logged locally and ignored.
+Logging never blocks your HTTP response. Failed sends are retried, then reported. Requires Go 1.25+.
 
 ## Configuration
 
@@ -41,11 +41,114 @@ INGEST_API_KEY=your-shared-secret          # optional, must match hub-ingestion-
 ACCESS_LOG_MAX_RESPONSE_BYTES=65536        # optional, default 64KB
 ```
 
+These names are a convention used by hub services.
+
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `HUB_INGESTION_URL` | yes | Base URL of hub-ingestion-service |
 | `INGEST_API_KEY` | no | Sent as `X-Ingest-Key` header |
 | `ACCESS_LOG_MAX_RESPONSE_BYTES` | no | Max response body captured (default `65536`) |
+
+## Configuration options
+
+Only `ServiceName` and a destination (`IngestionURL` or `Sender`) are needed. Zero values use the defaults. The library reads no environment variables; each application passes values in.
+
+| Field | Default | Purpose |
+|-------|---------|---------|
+| `Source` | none | Identifies this installation on every event |
+| `Disabled` | `false` | Turns off capture; trace propagation keeps working |
+| `Skip` | none | Excludes HTTP or gRPC requests; use it for sampling |
+| `SkipMethods` | health, reflection | Replaces the gRPC skip list |
+| `DisableRequestCode` | `false` | Stops recording `request_code` |
+| `MaxResponseBytes` | 64 KiB | Largest logged response body |
+| `Capture` | all but client info | Switches for bodies, metadata and client info; size limits |
+| `RequestIDHeaders` | `X-Request-Id` | Headers or metadata holding a request ID |
+| `RedactKeys`, `RedactMatch` | none | Redact more keys (built-in keys cannot be removed) |
+| `Actor` | nuha-auth rules | Token, claim, cookie, header and context key names |
+| `ActorExtractor`, `HTTPActorExtractor` | none | Custom actor extraction |
+| `TenantResolver` | none | Sets `actor.tenant_hub_id` per request |
+| `Sender` | HTTP | Custom delivery |
+| `IngestPath`, `IngestKeyHeader`, `Headers`, `HTTPClient` | `/api/logs`, `X-Ingest-Key` | HTTP delivery settings |
+| `QueueSize`, `Workers` | 1000, 4 | Bound delivery |
+| `SendTimeout` | 5s | Per attempt |
+| `MaxRetries`, `RetryBackoff` | 3, 500ms | Retries with doubling delay; negative disables |
+| `OnError` | zerolog | Receives failures and dropped events |
+
+## Event detail and performance
+
+| Field | Content |
+|-------|---------|
+| `request_id` | From `X-Request-Id` (change with `RequestIDHeaders`) |
+| `request_bytes`, `response_bytes` | Payload sizes; for gRPC, protobuf sizes |
+| `grpc_code` | gRPC status name, such as `NotFound` |
+| `error.type` | Go type of the root cause, or `panic` |
+| `error.stack` | Stack of a panic (up to 8 KiB) |
+| `client.ip`, `client.user_agent` | Only with `Capture.ClientInfo`; this is personal data |
+| `request_params.stream` | `messages_received`, `messages_sent`, and chunk totals for uploads |
+
+`client.ip` on HTTP follows your Echo `IPExtractor`; configure it, or callers can supply their own address. On gRPC it is the connected peer, which may be a proxy.
+
+For streaming RPCs, `response_body` is the **first** message sent. Messages over `Capture.MaxCaptureBytes` are omitted.
+
+### Efficiency
+
+Bodies are never decoded. They are checked, redacted in place on the raw bytes, and sent as they are. Measure with `go test ./accesslog -run '^$' -bench .`
+
+## Source: SaaS and on-premise
+
+`service` names the application. `source` says which installation of it sent the event.
+
+```go
+Source: accesslog.Source{
+    Environment: "production",
+    Deployment:  accesslog.DeploymentOnPremise, // or DeploymentSaaS
+    InstanceID:  "site-001",
+    Region:      "id-jkt",
+    Version:     "1.4.0",
+    Attributes:  map[string]string{"customer": "rs-example"},
+},
+```
+
+All fields are optional. `Host` defaults to the machine host name. With no `Source`, the field is omitted. The tenant of a single request is recorded in `actor` (`tenant_hub_id`, `code_hospital`, `client_key`).
+
+Storing `source` needs the updated services; see [../docs/UPGRADE-v0.4.0.md](../docs/UPGRADE-v0.4.0.md).
+
+## Authentication differences between applications
+
+```go
+Actor: accesslog.ActorConfig{
+    Priority:     accesslog.ActorPriorityContext, // trust auth middleware first
+    TokenHeaders: []string{"Authorization", "X-Auth-Token"},
+    CookieNames:  []string{"my_session"},
+    UserIDClaims: []string{"uid"},
+    UUIDClaims:   []string{"sub"},       // non-numeric user IDs
+    TenantClaims: []string{"tenant_id"},
+    ContextKeys:  accesslog.ContextKeys{UserID: "accountID"},
+},
+```
+
+| Need | Setting |
+|------|---------|
+| Verify signatures, or read a non-JWT token | `ClaimsParser` |
+| Ignore tokens completely | `DisableJWT: true` |
+| Turn off one lookup, such as cookies | An empty, non-nil list: `CookieNames: []string{}` |
+| Take full control | `HTTPActorExtractor`, `ActorExtractor` |
+
+The default priority is `ActorPriorityJWT`. The default parser does **not** verify the token, so on public routes or with cookie or API-key authentication a forged token can set the logged user. Use `ActorPriorityContext` or a verifying `ClaimsParser` there.
+
+## Delivery and shutdown
+
+Events are queued and sent in the background, so requests are never blocked. Network errors and status 408, 429 and 5xx are retried. A full queue drops new events and reports `ErrQueueFull`. A retried event can be delivered twice.
+
+Call `Shutdown` after your servers have stopped:
+
+```go
+ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+defer cancel()
+err := logClient.Shutdown(ctx)
+```
+
+The queue is in memory. For long outages, implement `Sender` with durable storage. Return `accesslog.Permanent(err)` from a `Sender` to stop retries.
 
 ## Quick start
 
@@ -142,6 +245,7 @@ For client-streaming uploads (e.g. `UploadFile`):
 - First message metadata is captured (filename, content_type, size)
 - Chunk count and total bytes are logged
 - Raw chunk bytes are **not** logged
+- `stream.Context()` carries the trace and error capture context
 
 ### 4. Skipped methods (default)
 
@@ -167,13 +271,14 @@ Override with `ClientConfig.SkipMethods`.
 | `duration_us` | Handler wall-clock time when under 1ms (microseconds) |
 | `duration_ms` | Handler wall-clock time when 1ms or longer (milliseconds) |
 | `request_params` | Sanitized query string, path params, and body |
-| `response_body` | Sanitized JSON response on **success** (max 64KB) |
-| `actor` | User context from Echo + response enrichment |
+| `response_body` | Redacted response on **success** (max 64KB) |
+| `actor` | Identity from the token and auth middleware |
 | `error` | Structured failure details on **error** responses (see below) |
 | `trace_id` | W3C trace ID (32 hex chars); shared across hops in a distributed trace (v0.3.0+) |
 | `span_id` | Span ID for this hop (16 hex chars) (v0.3.0+) |
 | `parent_span_id` | Parent span ID from inbound `traceparent` (empty on trace root) (v0.3.0+) |
-| `timestamp` | RFC3339 UTC |
+| `source` | `ClientConfig.Source` (v0.4.0+) |
+| `timestamp` | RFC 3339 UTC with milliseconds |
 
 ### Error object (`error`)
 
@@ -237,27 +342,29 @@ accesslog.SetErrorResponse(c, map[string]interface{}{
 
 ### Sensitive data redaction
 
-These keys are replaced with `[REDACTED]` in both request and response:
+Values are replaced with `[REDACTED]` in request parameters, metadata, response bodies and error context, including fields inside structs. Matching ignores case, `-` and `_`.
 
-`password`, `token`, `access_token`, `refresh_token`, `authorization`, `access_code`, `document_token`
+Built-in keys: `password`, `new_password`, `old_password`, `current_password`, `confirm_password`, `password_confirmation`, `token`, `access_token`, `refresh_token`, `id_token`, `document_token`, `authorization`, `proxy_authorization`, `cookie`, `set_cookie`, `grpcgateway_authorization`, `grpcgateway_cookie`, `secret`, `client_secret`, `private_key`, `api_key`, `x_api_key`, `x_ingest_key`, `access_code`, `otp`, `pin`.
 
-### Response size limit
+Add more with `RedactKeys` or `RedactMatch`. Free text is **not** scanned: error messages, causes and non-JSON bodies are logged as they are.
 
-Responses larger than 64KB are truncated. The payload includes `"_truncated": true` so downstream consumers know data was cut.
+### Size limits
+
+Bodies are redacted first and then limited. A body over the limit becomes `{"_truncated": true, "_raw": "..."}`. An HTTP body over `Capture.MaxCaptureBytes` (1 MiB), or malformed JSON, becomes `{"_truncated": true, "_omitted": "..."}`.
 
 ## Actor fields
 
-Actor identity is aligned with **nuha-auth** JWT claims (`userID`, `email`, `name`) and the context keys set by auth middleware in hub/CRM services.
+By default (all names are configurable) actor identity is aligned with **nuha-auth** JWT claims (`userID`, `email`, `name`) and the context keys set by auth middleware in hub/CRM services.
 
 | Actor JSON field | Primary source | Fallback |
 |------------------|----------------|----------|
-| `user_id` | Echo/gRPC context `userID` | JWT `claims` (`userID`, `sub`, `id`, `user_id`) |
-| `user_email` | Context `email` | JWT `claims["email"]`, request body |
-| `user_name` | Context `name` | JWT `claims["name"]` / `username`, response `data.user` |
+| `user_id` | Token (`userID`, `sub`, `id`, `user_id`) | Context `userID`, `claims` |
+| `user_email` | Token `email` | Context `email`, request body, response |
+| `user_name` | Token `name` / `username` | Context `name`, response `data.user` |
 | `user_uuid` | Response `data.user.uid` or `.uuid` | Not in JWT |
-| `tenant_hub_id` | gRPC metadata `tenant-hub-id` / `x-tenant-hub-id` | — |
-| `code_hospital` | Request body | Response `data.user.code_hospital` |
-| `client_key` | Request body | — |
+| `tenant_hub_id` | `TenantResolver` | `tenant-hub-id` / `x-tenant-hub-id` header, `Actor.TenantClaims` |
+| `user_uuid` | `Actor.UUIDClaims` | Derived by hub-logs-service |
+| `code_hospital`, `client_key` | Your extractor | Derived by hub-logs-service |
 
 Auth middleware should set context before activity log capture:
 
@@ -266,21 +373,11 @@ Auth middleware should set context before activity log capture:
 c.Set("claims", claims)
 c.Set("userID", claims["userID"])
 c.Set("email", claims["email"])
-
-// CRM gateway ValidateSession sets:
-c.Set("userID", resp.User.Id)   // string ID
-c.Set("email", resp.User.Email)
 ```
 
-The client also reads from request body when present:
+### Derived by hub-logs-service
 
-- `email`, `client_key`, `code_hospital`, `identifier`
-
-On success, actor fields can be enriched from the response shape:
-
-```json
-{ "data": { "user": { "email": "...", "name": "...", "uid": "...", "uuid": "..." } } }
-```
+This package does not read bodies. When showing an event, hub-logs-service fills empty actor fields from the request body (`email`, `client_key`, `identifier`, `identifier_hospital`, `code_hospital`) and, for successful requests, from `data.user` in the response.
 
 ## Example event payload
 
@@ -371,14 +468,18 @@ accesslog.SetErrorResponse(c, errorPayload) // when global error handler writes 
 ctx = accesslog.SetErrorMessageContext(ctx, "human message")
 ctx = accesslog.SetErrorContextContext(ctx, "key", "value")
 ```
+
+```go
 // Create client
 client := accesslog.NewClient(accesslog.ClientConfig{
     IngestionURL:     string  // required
     ServiceName:      string  // required — e.g. "hub-user-service"
     IngestAPIKey:     string  // optional
     MaxResponseBytes: int     // optional, default 65536
-    HTTPClient:       *http.Client // optional, default 5s timeout
+    HTTPClient:       *http.Client // optional
+    // see Configuration options for the rest
 })
+defer client.Shutdown(ctx)
 
 // Wrap all handlers in a module
 wrap := client.GroupWrapper("module-name")
@@ -393,6 +494,7 @@ streamInterceptor := client.StreamServerInterceptor("organization")
 
 // Distributed trace propagation (v0.3.0+)
 traceClientInterceptor := accesslog.UnaryClientInterceptor() // attach on outbound gRPC dials
+streamClientInterceptor := accesslog.StreamClientInterceptor()
 accesslog.InjectHTTPOutgoing(req)                          // attach on outbound HTTP requests
 ```
 

@@ -135,26 +135,6 @@ func TestTenantHubIDFromMetadata(t *testing.T) {
 	}
 }
 
-func TestEnrichActorFromResponseUID(t *testing.T) {
-	response := map[string]interface{}{
-		"data": map[string]interface{}{
-			"user": map[string]interface{}{
-				"uid":   "550e8400-e29b-41d4-a716-446655440000",
-				"email": "admin@example.com",
-			},
-		},
-	}
-
-	actor := enrichActorFromResponse(Actor{}, response)
-
-	if actor.UserUUID == nil || *actor.UserUUID != "550e8400-e29b-41d4-a716-446655440000" {
-		t.Fatalf("user_uuid = %v", actor.UserUUID)
-	}
-	if actor.UserEmail == nil || *actor.UserEmail != "admin@example.com" {
-		t.Fatalf("user_email = %v", actor.UserEmail)
-	}
-}
-
 func TestCaptureActorFromRequestEchoContext(t *testing.T) {
 	e := echo.New()
 	req := httptest.NewRequest(http.MethodGet, "/api/users/1", nil)

@@ -1,6 +1,7 @@
 package accesslog
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -47,8 +48,8 @@ func TestBuildRequestParams_queryWithBody(t *testing.T) {
 	if !ok || query["dry_run"] != "true" {
 		t.Fatalf("query = %v, want dry_run=true", params["query"])
 	}
-	body, ok := params["body"].(map[string]interface{})
-	if !ok || body["name"] != "Jane" {
+	body, ok := params["body"].(json.RawMessage)
+	if !ok || string(body) != `{"name":"Jane"}` {
 		t.Fatalf("body = %v, want name=Jane", params["body"])
 	}
 }
