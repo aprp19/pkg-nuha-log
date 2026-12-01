@@ -9,7 +9,7 @@ Shared Go module for **activity logging** in Nuha Hub / CRM services. Captures H
 In your **producer** service (not hub-ingestion / hub-consumer):
 
 ```bash
-go get github.com/aprp19/pkg-nuha-log@v0.3.1
+go get github.com/aprp19/pkg-nuha-log@v0.4.0
 ```
 
 ```go
@@ -47,6 +47,25 @@ grpc.WithChainUnaryInterceptor(
 )
 ```
 
+## Multi-tenant SaaS and on-premise (v0.4.0+)
+
+```go
+logClient := accesslog.NewClient(accesslog.ClientConfig{
+    IngestionURL: os.Getenv("HUB_INGESTION_URL"),
+    ServiceName:  "billing-service",
+    Source: accesslog.Source{
+        Environment: "production",
+        Deployment:  accesslog.DeploymentOnPremise,
+        InstanceID:  "site-001",
+    },
+})
+defer logClient.Shutdown(context.Background())
+```
+
+This package only captures, redacts and transports events. hub-logs-service reads, derives and validates them.
+
+Authentication, redaction, capture, filtering and delivery are configurable; see [accesslog/README.md](accesslog/README.md). Upgrading: [docs/UPGRADE-v0.4.0.md](docs/UPGRADE-v0.4.0.md).
+
 ## Structured errors (v0.2.1+)
 
 Failed requests include a nested `error` object (`message`, `cause`, `context`, `response`). Wire the logger so `Error()` calls inside a request are auto-captured:
@@ -79,11 +98,11 @@ Explicit helpers still work: `accesslog.SetErrorMessage`, `SetErrorResponse`, `L
 Tag a release in this repo, prime the Go proxy (see AGENTS.md), then in consumers:
 
 ```bash
-go get github.com/aprp19/pkg-nuha-log@v0.3.1
+go get github.com/aprp19/pkg-nuha-log@v0.4.0
 go mod tidy && go build ./...
 ```
 
-Bump **hub-ingestion-service** and **hub-consumer-service** when `AccessLogEvent` JSON shape changes.
+When the `AccessLogEvent` JSON shape changes, update the event struct in **hub-consumer-service** and the schema and reading code in **hub-logs-service**. hub-ingestion-service forwards events unchanged.
 
 ## Repository layout
 
@@ -98,7 +117,7 @@ internal/    activityctx, shared helpers (not a public import path)
 | Role | Services | pkg-nuha-log usage |
 |------|----------|-------------------|
 | Producers | hub-gateway, hub-organization, hub-user, hub-logs, nuha-auth | accesslog interceptors + `logger.Error` wiring |
-| Consumers | hub-ingestion, hub-consumer | import `accesslog.AccessLogEvent` only — no logger migration |
+| Pipeline | hub-ingestion, hub-consumer | no import of this module |
 | Deferred | crm-* | integrate when adopting accesslog |
 
 ## Related

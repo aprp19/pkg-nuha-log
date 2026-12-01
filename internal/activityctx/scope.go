@@ -18,12 +18,21 @@ func goroutineID() uint64 {
 	return id
 }
 
-// Enter stores ctx as the active request scope for the current goroutine.
-func Enter(ctx context.Context) {
+// Enter stores ctx as the active request scope for the current goroutine. The
+// returned function restores the previous scope, so scopes can be nested.
+func Enter(ctx context.Context) (restore func()) {
 	if ctx == nil {
-		return
+		return func() {}
 	}
-	scopes.Store(goroutineID(), ctx)
+	id := goroutineID()
+	previous, nested := scopes.Swap(id, ctx)
+	return func() {
+		if nested {
+			scopes.Store(id, previous)
+			return
+		}
+		scopes.Delete(id)
+	}
 }
 
 // Leave clears the active request scope for the current goroutine.

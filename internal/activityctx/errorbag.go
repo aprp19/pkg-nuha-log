@@ -1,13 +1,53 @@
 package activityctx
 
-import "context"
+import (
+	"context"
+	"sync"
+)
 
 type errorBagKey struct{}
 
-// ErrorBag holds error log details captured during a request.
+// ErrorBag holds error log details captured during a request. It is safe for
+// concurrent use because a request may fan out to several goroutines.
 type ErrorBag struct {
-	Message string
-	Context map[string]interface{}
+	mu      sync.Mutex
+	message string
+	fields  map[string]interface{}
+}
+
+// SetMessage stores the human-readable failure reason.
+func (b *ErrorBag) SetMessage(message string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.message = message
+}
+
+// Message returns the stored failure reason.
+func (b *ErrorBag) Message() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.message
+}
+
+// SetField stores one structured context field.
+func (b *ErrorBag) SetField(key string, value interface{}) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.fields == nil {
+		b.fields = make(map[string]interface{})
+	}
+	b.fields[key] = value
+}
+
+// Fields returns a copy of the stored context fields.
+func (b *ErrorBag) Fields() map[string]interface{} {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make(map[string]interface{}, len(b.fields))
+	for key, value := range b.fields {
+		out[key] = value
+	}
+	return out
 }
 
 // WithErrorBag attaches a mutable error bag to ctx.
@@ -42,18 +82,11 @@ func CaptureErrorLog(message string, fields map[string]interface{}) {
 		return
 	}
 	if message != "" {
-		bag.Message = message
-	}
-	if len(fields) == 0 {
-		return
-	}
-	if bag.Context == nil {
-		bag.Context = make(map[string]interface{}, len(fields))
+		bag.SetMessage(message)
 	}
 	for key, value := range fields {
-		if key == "" {
-			continue
+		if key != "" {
+			bag.SetField(key, value)
 		}
-		bag.Context[key] = value
 	}
 }

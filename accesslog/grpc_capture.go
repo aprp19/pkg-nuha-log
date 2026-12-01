@@ -2,7 +2,6 @@ package accesslog
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"google.golang.org/grpc/codes"
@@ -45,7 +44,7 @@ func buildHandlerName(fullMethod, requestCode string) string {
 	return method + "/" + requestCode
 }
 
-func protoToSanitizedValue(msg interface{}, maxBytes int) interface{} {
+func protoToSanitizedValue(msg interface{}) interface{} {
 	if msg == nil {
 		return nil
 	}
@@ -55,7 +54,7 @@ func protoToSanitizedValue(msg interface{}, maxBytes int) interface{} {
 		if err != nil {
 			return map[string]interface{}{"_marshal_error": err.Error()}
 		}
-		return sanitizeResponseBody(redactBinaryFields(data), maxBytes)
+		return payload(summarizeBinary(data))
 	}
 
 	if b, ok := msg.([]byte); ok {
@@ -68,57 +67,35 @@ func protoToSanitizedValue(msg interface{}, maxBytes int) interface{} {
 	if err != nil {
 		return nil
 	}
-	return sanitizeResponseBody(data, maxBytes)
+	return payload(data)
 }
 
-func redactBinaryFields(data []byte) []byte {
-	var parsed interface{}
-	if err := jsonUnmarshal(data, &parsed); err != nil {
-		return data
+// capturedMessage converts a message, omitting one that is too large to be worth
+// encoding.
+func capturedMessage(msg interface{}, maxBytes int) interface{} {
+	if protoSize(msg) > maxBytes {
+		return omittedBody(reasonOverCaptureLimit)
 	}
-	redacted := redactBinaryInValue(parsed)
-	out, err := jsonMarshal(redacted)
-	if err != nil {
-		return data
-	}
-	return out
+	return protoToSanitizedValue(msg)
 }
 
-func redactBinaryInValue(value interface{}) interface{} {
-	switch v := value.(type) {
-	case map[string]interface{}:
-		out := make(map[string]interface{}, len(v))
-		for key, item := range v {
-			if key == "chunk" || key == "file_content" || strings.HasSuffix(key, "_content") {
-				if s, ok := item.(string); ok {
-					out[key] = fmt.Sprintf("<%d bytes>", len(s))
-					continue
-				}
-			}
-			out[key] = redactBinaryInValue(item)
-		}
-		return out
-	case []interface{}:
-		out := make([]interface{}, len(v))
-		for i, item := range v {
-			out[i] = redactBinaryInValue(item)
-		}
-		return out
-	default:
-		return v
+// protoSize returns the encoded size of a protobuf message, or 0 otherwise.
+func protoSize(msg interface{}) int {
+	if pm, ok := msg.(proto.Message); ok {
+		return proto.Size(pm)
 	}
+	return 0
 }
 
 func buildGRPCRequestParams(ctx context.Context, req interface{}, maxBytes int) map[string]interface{} {
 	params := map[string]interface{}{
-		"body": protoToSanitizedValue(req, maxBytes),
+		"body": capturedMessage(req, maxBytes),
 	}
 
 	if md, ok := metadata.FromIncomingContext(ctx); ok && len(md) > 0 {
-		meta := make(map[string]interface{})
+		meta := make(map[string]interface{}, len(md))
 		for key, values := range md {
-			if isSensitiveKey(key) {
-				meta[key] = "[REDACTED]"
+			if isTransportMetadata(key) {
 				continue
 			}
 			if len(values) == 1 {
@@ -127,31 +104,34 @@ func buildGRPCRequestParams(ctx context.Context, req interface{}, maxBytes int) 
 				meta[key] = values
 			}
 		}
-		params["metadata"] = sanitizeObject(meta)
+		if len(meta) > 0 {
+			params["metadata"] = meta
+		}
 	}
 
 	return params
+}
+
+// isTransportMetadata reports keys that repeat other event fields or describe
+// only the connection.
+func isTransportMetadata(key string) bool {
+	switch key {
+	case ":authority", "content-type", "te", "accept-encoding", "grpc-accept-encoding",
+		"grpc-timeout", traceparentHeader:
+		return true
+	}
+	return false
 }
 
 func captureActorFromGRPCContext(ctx context.Context, c *Client) Actor {
 	if c.actorExtractor != nil {
 		return c.actorExtractor(ctx)
 	}
-	return defaultGRPCActorExtractor(ctx)
+	return c.actors.fromGRPC(ctx)
 }
 
 func defaultGRPCActorExtractor(ctx context.Context) Actor {
-	actor := mergeActor(Actor{}, actorFromGRPCJWT(ctx))
-	actor = mergeActor(actor, actorFromContextKeys(ctx))
-	actor = mergeActor(actor, actorFromClaims(claimsFromContext(ctx)))
-
-	if md, ok := metadata.FromIncomingContext(ctx); ok {
-		if tenant := tenantHubIDFromMetadata(md); tenant != "" {
-			actor.TenantHubID = strPtr(tenant)
-		}
-	}
-
-	return actor
+	return defaultActors.fromGRPC(ctx)
 }
 
 func firstMetadata(md metadata.MD, key string) string {

@@ -66,6 +66,20 @@ func UnaryClientInterceptor() grpc.UnaryClientInterceptor {
 	}
 }
 
+// StreamClientInterceptor injects traceparent on all outbound streaming gRPC calls.
+func StreamClientInterceptor() grpc.StreamClientInterceptor {
+	return func(
+		ctx context.Context,
+		desc *grpc.StreamDesc,
+		cc *grpc.ClientConn,
+		method string,
+		streamer grpc.Streamer,
+		opts ...grpc.CallOption,
+	) (grpc.ClientStream, error) {
+		return streamer(InjectGRPCOutgoing(ctx), desc, cc, method, opts...)
+	}
+}
+
 func incomingTraceparentFromGRPC(ctx context.Context) string {
 	if md, ok := metadata.FromIncomingContext(ctx); ok {
 		if values := md.Get(traceparentHeader); len(values) > 0 {
