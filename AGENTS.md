@@ -1,6 +1,6 @@
 # AGENTS.md — Activity log integration playbook
 
-**Read this file when adding activity logging to another service** (crm-gateway-service, crm-organization-service, hub-*-services).
+**Adding activity logging to a service? Follow [docs/INTEGRATE.md](docs/INTEGRATE.md)** — it has the step-by-step agent playbook and the developer's manual checklist. This file is the reference for working on the library itself.
 
 For human-readable reference, see [README.md](README.md) and [accesslog/README.md](accesslog/README.md).
 

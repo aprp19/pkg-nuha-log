@@ -2,7 +2,7 @@
 
 Shared Go module for **activity logging** in Nuha Hub / CRM services. Captures HTTP (Echo) and gRPC request/response metadata and sends events async to **hub-ingestion-service** (`POST /api/logs`).
 
-> **For AI-assisted integration**, read **[AGENTS.md](AGENTS.md)** first.
+> **To add this to a service**, follow **[docs/INTEGRATE.md](docs/INTEGRATE.md)**: a prompt for your AI agent and the steps you do by hand.
 
 ## Install
 
