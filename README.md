@@ -1,128 +1,178 @@
 # pkg-nuha-log
 
-Shared Go module for **activity logging** in Nuha Hub / CRM services. Captures HTTP (Echo) and gRPC request/response metadata and sends events async to **hub-ingestion-service** (`POST /api/logs`).
+Activity logging for Go services. It records who did what on each **Echo (HTTP)** and **gRPC** request, hides secrets, and sends the event in the background to **hub-ingestion-service**.
 
-> **To add this to a service**, follow **[docs/INTEGRATE.md](docs/INTEGRATE.md)**: a prompt for your AI agent and the steps you do by hand.
-
-## Install
-
-In your **producer** service (not hub-ingestion / hub-consumer):
+Built for multi-tenant SaaS and on-premise installations.
 
 ```bash
 go get github.com/aprp19/pkg-nuha-log@v0.4.0
 ```
 
-```go
-import "github.com/aprp19/pkg-nuha-log/accesslog"
+Requires Go 1.25 or later.
+
+> **Adding this to a service?** Follow **[docs/INTEGRATE.md](docs/INTEGRATE.md)**: a prompt for your AI agent and the steps you do by hand.
+>
+> **Upgrading from v0.3.x?** Deploy the log pipeline first, then read **[docs/UPGRADE-v0.4.0.md](docs/UPGRADE-v0.4.0.md)**.
+
+## How it works
+
+```mermaid
+flowchart LR
+  app["Your service<br/>pkg-nuha-log"] -->|"POST /api/logs"| ingestion["hub-ingestion-service"]
+  ingestion --> redpanda["Redpanda"]
+  redpanda --> consumer["hub-consumer-service"]
+  consumer --> clickhouse[("ClickHouse")]
+  clickhouse --> logs["hub-logs-service"]
+  logs --> ui["fe-hub-logs"]
 ```
+
+This package only **captures, redacts and sends**. hub-logs-service reads, derives and validates the events.
 
 ## Quick start
 
-```go
-logClient := accesslog.NewClient(accesslog.ClientConfig{
-    IngestionURL: os.Getenv("HUB_INGESTION_URL"),
-    ServiceName:  "hub-user-service",
-    IngestAPIKey: os.Getenv("INGEST_API_KEY"),
-})
-
-wrap := logClient.GroupWrapper("user")
-api.GET("/users/:id", wrap(ctrl.GetByID))
-```
-
-gRPC (auth outer, activity log inner):
+### 1. Create one client
 
 ```go
-grpc.ChainUnaryInterceptor(
-    middleware.GRPCAuthInterceptor(cfg),
-    logClient.UnaryServerInterceptor("organization"),
-)
-```
+import "github.com/aprp19/pkg-nuha-log/accesslog"
 
-Downstream gRPC (trace propagation, v0.3.0+):
-
-```go
-grpc.WithChainUnaryInterceptor(
-    accesslog.UnaryClientInterceptor(),
-    grpcpkg.AuthClientInterceptor(),
-)
-```
-
-## Multi-tenant SaaS and on-premise (v0.4.0+)
-
-```go
 logClient := accesslog.NewClient(accesslog.ClientConfig{
     IngestionURL: os.Getenv("HUB_INGESTION_URL"),
     ServiceName:  "billing-service",
+    IngestAPIKey: os.Getenv("INGEST_API_KEY"),
     Source: accesslog.Source{
-        Environment: "production",
-        Deployment:  accesslog.DeploymentOnPremise,
-        InstanceID:  "site-001",
+        Environment: os.Getenv("APP_ENV"),
+        Deployment:  os.Getenv("DEPLOYMENT_MODE"), // "saas" or "onpremise"
+        InstanceID:  os.Getenv("INSTANCE_ID"),     // unique per installation
+        Version:     os.Getenv("APP_VERSION"),
     },
 })
-defer logClient.Shutdown(context.Background())
 ```
 
-This package only captures, redacts and transports events. hub-logs-service reads, derives and validates them.
+The library reads no environment variables itself. The names above are the convention used by hub services.
 
-Authentication, redaction, capture, filtering and delivery are configurable; see [accesslog/README.md](accesslog/README.md). Upgrading: [docs/UPGRADE-v0.4.0.md](docs/UPGRADE-v0.4.0.md).
+### 2. Log requests
 
-## Structured errors (v0.2.1+)
-
-Failed requests include a nested `error` object (`message`, `cause`, `context`, `response`). Wire the logger so `Error()` calls inside a request are auto-captured:
+HTTP: wrap handlers after your auth middleware.
 
 ```go
-// pkg/logger/logger.go
-import nuhalog "github.com/aprp19/pkg-nuha-log/logger"
+wrap := logClient.GroupWrapper("invoice")
 
-var Error = nuhalog.Error // Info/Warn/Debug can stay on zerolog
+protected := api.Group("", authMiddleware)
+protected.GET("/invoices/:id", wrap(ctrl.GetByID))
 ```
+
+gRPC: auth first, activity log second.
 
 ```go
-logger.Error().Str("user_uid", uid).Err(err).Msg("failed to update profile")
-return utils.ErrorResponse(ctx, http.StatusInternalServerError, "...", err.Error(), "500")
+grpcServer := grpc.NewServer(
+    grpc.ChainUnaryInterceptor(authInterceptor, logClient.UnaryServerInterceptor("invoice")),
+    grpc.ChainStreamInterceptor(logClient.StreamServerInterceptor("invoice")),
+)
 ```
 
-**5xx-only rule:** log server failures (HTTP `>= 500`, gRPC `codes.Internal` / `Unknown`). Do not emit `logger.Error` for routine 4xx client errors. Hub producers centralize HTTP 5xx in `pkg/utils.ErrorResponse` — see [AGENTS.md](AGENTS.md).
+### 3. Flush on shutdown
 
-Explicit helpers still work: `accesslog.SetErrorMessage`, `SetErrorResponse`, `LogError`.
+After your servers have stopped:
 
-## Environment variables
+```go
+ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+defer cancel()
+err := logClient.Shutdown(ctx)
+```
 
-| Variable | Required | Description |
-|----------|----------|-------------|
-| `HUB_INGESTION_URL` | yes (producers) | Base URL of hub-ingestion-service |
-| `INGEST_API_KEY` | no | Sent as `X-Ingest-Key` header |
+## What an event contains
 
-## Updating the library
+| Group | Fields |
+|-------|--------|
+| Request | `service`, `module`, `handler`, `method`, `path`, `route`, `transport`, `request_params`, `request_id` |
+| Result | `status_code`, `grpc_code`, `response_body` on success, `duration_ms` or `duration_us`, payload sizes |
+| Failure | `error`: `type`, `message`, `cause`, `context`, `response`, and `stack` for panics |
+| Who | `actor`: user and tenant; `client`: IP and user agent, only if enabled |
+| Where | `source`: environment, deployment, installation, region, version, host |
+| Tracing | `trace_id`, `span_id`, `parent_span_id` |
 
-Tag a release in this repo, prime the Go proxy (see AGENTS.md), then in consumers:
+Field details and an example payload: [accesslog/README.md](accesslog/README.md).
+
+## Trace calls between services
+
+Add the client interceptors to every outbound gRPC connection:
+
+```go
+grpc.WithChainUnaryInterceptor(accesslog.UnaryClientInterceptor()),
+grpc.WithChainStreamInterceptor(accesslog.StreamClientInterceptor()),
+```
+
+For outbound HTTP, create the request with the incoming context, then call `accesslog.InjectHTTPOutgoing(req)`.
+
+## Capture error details
+
+Use the library's `Error` logger, and the message and fields are added to the event:
+
+```go
+import logger "github.com/aprp19/pkg-nuha-log/logger"
+
+logger.Error().Str("invoice_id", id).Err(err).Msg("failed to load invoice")
+```
+
+Log server failures only (HTTP 500 and above, gRPC `Internal` or `Unknown`).
+
+## Security and privacy
+
+- Passwords, tokens, secrets, cookies, API keys, OTPs and PINs are **redacted before the event leaves your service**. Add your own with `RedactKeys`.
+- Redaction works on field names. **Error messages and non-JSON text are not scanned**, so keep secrets out of them.
+- By default the actor is read from the JWT **without verifying it**. With public routes, or cookie or API-key logins, set `Actor.Priority: accesslog.ActorPriorityContext` or supply a verifying `Actor.ClaimsParser`.
+- Caller IP and user agent are off unless you set `Capture.ClientInfo`.
+
+## Configuration
+
+Only `ServiceName` and a destination are required.
+
+| To change | Use |
+|-----------|-----|
+| Login and tenant detection | `Actor`, `TenantResolver`, `ActorExtractor`, `HTTPActorExtractor` |
+| What is recorded, and size limits | `Capture`, `MaxResponseBytes` |
+| Which requests are logged | `Skip`, `SkipMethods`, `Disabled` |
+| Redaction | `RedactKeys`, `RedactMatch` |
+| Delivery | `Sender`, `QueueSize`, `Workers`, `MaxRetries`, `SendTimeout`, `OnError` |
+
+All options and defaults: [accesslog/README.md](accesslog/README.md#configuration-options).
+
+## Delivery guarantees
+
+Logging never blocks a request. Events wait in an **in-memory** queue (1,000 by default) and are retried 3 times. They are dropped if the queue fills, retries run out, or the process stops during an outage.
+
+For on-premise sites that send to a central service, raise `MaxRetries` and `QueueSize`, or implement `Sender` with durable storage.
+
+## Limits
+
+- Frameworks: Echo v4 and gRPC. Gin, Fiber and plain `net/http` handlers are not supported.
+- Rejections by middleware that runs before the HTTP wrapper are not logged.
+- HTTP bodies and gRPC unary messages over 1 MiB are omitted by default.
+
+## Development
 
 ```bash
-go get github.com/aprp19/pkg-nuha-log@v0.4.0
-go mod tidy && go build ./...
+go vet ./...
+go test ./...
+go test ./accesslog -run '^$' -bench .                               # capture cost
+go test ./accesslog -run '^$' -fuzz FuzzRedactRawJSON -fuzztime 60s  # redaction
 ```
 
-When the `AccessLogEvent` JSON shape changes, update the event struct in **hub-consumer-service** and the schema and reading code in **hub-logs-service**. hub-ingestion-service forwards events unchanged.
+| Path | Content |
+|------|---------|
+| `accesslog/` | Client, interceptors, redaction, event types |
+| `logger/` | Zerolog `Error()` wrapper that feeds the event |
+| `internal/` | Request scope and error capture |
+| `docs/` | Integration and upgrade guides |
 
-## Repository layout
+When the event JSON changes, also update the consumer's event struct, the hub-logs-service schema and reading code, and the UI. The release checklist is in [AGENTS.md](AGENTS.md).
 
-```
-accesslog/   Activity log client (HTTP + gRPC), event types
-logger/      Zerolog Error() wrapper → accesslog error bag (use in producers)
-internal/    activityctx, shared helpers (not a public import path)
-```
+## Documentation
 
-## Hub vs CRM
-
-| Role | Services | pkg-nuha-log usage |
-|------|----------|-------------------|
-| Producers | hub-gateway, hub-organization, hub-user, hub-logs, nuha-auth | accesslog interceptors + `logger.Error` wiring |
-| Pipeline | hub-ingestion, hub-consumer | no import of this module |
-| Deferred | crm-* | integrate when adopting accesslog |
-
-## Related
-
-- **[AGENTS.md](AGENTS.md)** — integration playbook, trace/actor checklists, logger migration table
-- **[accesslog/README.md](accesslog/README.md)** — event fields, troubleshooting
-- **hub-ingestion-service** — ingestion gateway → Redpanda
-- Remote: `https://github.com/aprp19/pkg-nuha-log.git`
+| Document | For |
+|----------|-----|
+| [docs/INTEGRATE.md](docs/INTEGRATE.md) | Adding the package to a service |
+| [docs/UPGRADE-v0.4.0.md](docs/UPGRADE-v0.4.0.md) | Upgrading and deployment order |
+| [accesslog/README.md](accesslog/README.md) | All options, fields and troubleshooting |
+| [AGENTS.md](AGENTS.md) | Working on the library |
+| [Releases](https://github.com/aprp19/pkg-nuha-log/releases) | What changed in each version |
