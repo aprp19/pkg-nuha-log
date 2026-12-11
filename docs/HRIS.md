@@ -12,7 +12,7 @@ Requires **v0.4.5+** (`go get github.com/aprp19/pkg-nuha-log@v0.4.5`).
 - The **gateway** receives mobile and web requests, verifies the signature, and stores the canonical tenant in the Echo context (`c.Set("tenant_id", ...)`). Clients send it in the `x-tenant-id` or `x-tenant-hub-id` headers, so the headers are **hints only**.
 - **hris-ess** receives gRPC with metadata `x-tenant-id`, `tenant-name`, `token` (the HRIS JWT) and an encrypted `context` (database credentials).
 - **hris-admin-service** often receives the tenant **inside the gRPC message** (`TenantId`), not in metadata.
-- The HRIS JWT is **not** in `Authorization`. It is in the `token` header (HTTP) or `token` metadata key (gRPC). Claims: `iduser`, `nik_pegawai`, `kode_role`, `username`, `id_perusahaan`, `tipe_perusahaan`, `id_jabatan`, `session_channel`.
+- The HRIS JWT is **not** in `Authorization`. It is in the `token` header (HTTP) or `token` metadata key (gRPC). Claims: `iduser`, `nik_pegawai`, `kode_role`, `username`, `id_perusahaan`, `uid_perusahaan`, `nama_perusahaan`, `tipe_perusahaan`, `id_jabatan`, `session_channel`.
 - The employee identity is the **NIK** (`nik_pegawai`, a string such as `06.01.25.0585`), not a numeric user ID.
 
 ## Actor model
@@ -26,7 +26,7 @@ Fixed fields: `user_id`, `user_email`, `user_name`, `user_uuid`, `tenant_hub_id`
 | Username | `actor.user_name` | claim `username` (default list includes it) |
 | NIK | `attributes.nik` | claim `nik_pegawai` |
 | Role | `attributes.role` | claim `kode_role` |
-| Company | `attributes.company_id`, `attributes.company_type` | claims `id_perusahaan`, `tipe_perusahaan` |
+| Company | `attributes.company_name`, `attributes.company_uid`, `attributes.company_id`, `attributes.company_type` | claims `nama_perusahaan`, `uid_perusahaan`, `id_perusahaan`, `tipe_perusahaan` |
 | Position | `attributes.position_id` | claim `id_jabatan` |
 | Session channel | `attributes.channel` | claim `session_channel` |
 
@@ -42,6 +42,8 @@ Actor: accesslog.ActorConfig{
     Attributes: map[string]accesslog.AttributeSource{
         "nik":            {Claims: []string{"nik_pegawai"}},
         "role":           {Claims: []string{"kode_role"}},
+        "company_name":   {Claims: []string{"nama_perusahaan"}},
+        "company_uid":    {Claims: []string{"uid_perusahaan"}},
         "company_id":     {Claims: []string{"id_perusahaan"}},
         "company_type":   {Claims: []string{"tipe_perusahaan"}},
         "position_id":    {Claims: []string{"id_jabatan"}},
@@ -88,6 +90,10 @@ Add `Capture: accesslog.CaptureConfig{DisableMetadata: true}` to any gRPC server
 ## Other applications
 
 Never add a field to the package for a new application. Declare `Attributes` with the claim, context key or header that holds the value; use `AttributeResolver` when only code can derive it. The backend (hub-logs-service) and `fe-hub-logs` show whatever names arrive in `actor.attributes`.
+
+## Filtering in fe-hub-logs
+
+Every attribute above can be filtered in the log list (`attr=company_name:RS Radjak Purwakarta`). The UI offers a dropdown of the values seen in the selected window for attributes with at most 50 distinct values (`company_name`, `role`, `company_type`, `channel`). High-cardinality attributes such as `nik` use the "Other attribute" box (`nik:06.01.25.0585`). Nothing HRIS-specific is hard-coded in the pipeline.
 
 ## Pipeline prerequisite
 
