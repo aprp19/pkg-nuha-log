@@ -17,6 +17,9 @@ type RequestInfo struct {
 	// Route is the Echo route pattern, or the full gRPC method name.
 	Route   string
 	Context context.Context
+	// Request is the unary gRPC request message, so a resolver can read fields
+	// such as a tenant ID that travel in the message. Nil on HTTP and streams.
+	Request any
 
 	header func(name string) string
 }
@@ -41,8 +44,9 @@ func echoRequestInfo(c echo.Context) RequestInfo {
 	}
 }
 
-func grpcRequestInfo(ctx context.Context, fullMethod string) RequestInfo {
+func grpcRequestInfo(ctx context.Context, fullMethod string, req any) RequestInfo {
 	return RequestInfo{
+		Request:   req,
 		Transport: TransportGRPC,
 		Method:    "gRPC",
 		Path:      fullMethod,

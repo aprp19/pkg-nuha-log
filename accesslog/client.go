@@ -53,6 +53,9 @@ type ClientConfig struct {
 	// TenantResolver sets actor.tenant_hub_id for a request. An empty result
 	// keeps the value taken from headers, claims or an extractor.
 	TenantResolver func(info RequestInfo) string
+	// AttributeResolver adds Actor.Attributes for a request, for values that only
+	// code can derive. Its entries replace the same names found by ActorConfig.
+	AttributeResolver func(info RequestInfo) map[string]string
 
 	// RedactKeys are redacted in addition to the built-in keys.
 	RedactKeys []string
@@ -101,6 +104,7 @@ type Client struct {
 	httpExtractor    HTTPActorExtractor
 	actors           actorResolver
 	tenantResolver   func(RequestInfo) string
+	attrResolver     func(RequestInfo) map[string]string
 	source           *Source
 	redact           *redactor
 	capture          CaptureConfig
@@ -152,6 +156,7 @@ func NewClient(cfg ClientConfig) *Client {
 		httpExtractor:    cfg.HTTPActorExtractor,
 		actors:           newActorResolver(cfg.Actor),
 		tenantResolver:   cfg.TenantResolver,
+		attrResolver:     cfg.AttributeResolver,
 		source:           resolveSource(cfg.Source),
 		redact:           newRedactor(cfg.RedactKeys, cfg.RedactMatch),
 		capture:          capture,
@@ -195,7 +200,7 @@ func (c *Client) shouldSkipGRPC(ctx context.Context, fullMethod string) bool {
 	if c.skipMethods != nil && c.skipMethods(fullMethod) {
 		return true
 	}
-	return c.skip != nil && c.skip(grpcRequestInfo(ctx, fullMethod))
+	return c.skip != nil && c.skip(grpcRequestInfo(ctx, fullMethod, nil))
 }
 
 // publish completes an event and queues it for delivery.
@@ -203,6 +208,13 @@ func (c *Client) publish(event AccessLogEvent, info func() RequestInfo) {
 	if c.tenantResolver != nil {
 		if tenant := c.tenantResolver(info()); tenant != "" {
 			event.Actor.TenantHubID = strPtr(tenant)
+		}
+	}
+	if c.attrResolver != nil {
+		for name, value := range c.attrResolver(info()) {
+			if value != "" {
+				event.Actor.setAttribute(name, value)
+			}
 		}
 	}
 	event.Source = c.source
@@ -256,7 +268,7 @@ func (c *Client) Wrap(module string, h echo.HandlerFunc) echo.HandlerFunc {
 			event := AccessLogEvent{
 				Service:       c.serviceName,
 				Module:        module,
-				Handler:       name,
+				Handler:       httpHandlerName(name, ctx),
 				Method:        ctx.Request().Method,
 				Path:          ctx.Request().URL.Path,
 				Route:         ctx.Path(),

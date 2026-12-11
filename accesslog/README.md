@@ -7,7 +7,7 @@ Client library that captures controller-level **activity logs** and sends them t
 ## Installation
 
 ```bash
-go get github.com/aprp19/pkg-nuha-log@v0.4.0
+go get github.com/aprp19/pkg-nuha-log@v0.4.5
 ```
 
 ```go
@@ -362,6 +362,7 @@ By default (all names are configurable) actor identity is aligned with **nuha-au
 | `user_email` | Token `email` | Context `email`, request body, response |
 | `user_name` | Token `name` / `username` | Context `name`, response `data.user` |
 | `user_uuid` | Response `data.user.uid` or `.uuid` | Not in JWT |
+| `attributes` | `Actor.Attributes`, `AttributeResolver` (v0.4.5+) |
 | `tenant_hub_id` | `TenantResolver` | `tenant-hub-id` / `x-tenant-hub-id` header, `Actor.TenantClaims` |
 | `user_uuid` | `Actor.UUIDClaims` | Derived by hub-logs-service |
 | `code_hospital`, `client_key` | Your extractor | Derived by hub-logs-service |
@@ -374,6 +375,26 @@ c.Set("claims", claims)
 c.Set("userID", claims["userID"])
 c.Set("email", claims["email"])
 ```
+
+### Flexible actor attributes (v0.4.5+)
+
+The fixed actor fields cover the common case. Anything else an application knows about its caller (employee number, role, company) goes into `actor.attributes`, a flat `map[string]string`. The package never needs to change for a new application. Declare where each value comes from:
+
+```go
+Actor: accesslog.ActorConfig{
+    TokenHeaders: []string{"token", "Authorization"},
+    ContextKeys:  accesslog.ContextKeys{Tenant: "tenant_id"}, // verified tenant set by middleware
+    Attributes: map[string]accesslog.AttributeSource{
+        "nik":  {Claims: []string{"nik_pegawai"}},
+        "role": {Claims: []string{"kode_role"}},
+        "site": {Headers: []string{"x-site"}}, // header: hint only
+    },
+},
+```
+
+Sources are tried in this order: token claims, the `claims` map from middleware, context keys, headers. For values only code can derive, use `ClientConfig.AttributeResolver(info)`; `RequestInfo.Request` holds the unary gRPC message, so `TenantResolver` and `AttributeResolver` can read fields such as a tenant ID that travels in the message.
+
+Tenant order (v0.4.5): `TenantResolver`, then claims and context key, then headers (`tenant-hub-id`, `x-tenant-hub-id`, `x-tenant-id`). Before v0.4.5 a header overrode every other source. Hub-logs-service and fe-hub-logs must store and display `actor.attributes`.
 
 ### Derived by hub-logs-service
 

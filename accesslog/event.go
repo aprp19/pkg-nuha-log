@@ -14,6 +14,10 @@ type Actor struct {
 	CodeHospital *string `json:"code_hospital,omitempty"`
 	ClientKey    *string `json:"client_key,omitempty"`
 	TenantHubID  *string `json:"tenant_hub_id,omitempty"`
+	// Attributes carries application-specific actor facts (employee number, role,
+	// company, ...). Names and sources are set with ActorConfig.Attributes, so a
+	// new application needs no change to this package.
+	Attributes map[string]string `json:"attributes,omitempty"`
 }
 
 // AccessLogError holds structured failure details for an activity log event.

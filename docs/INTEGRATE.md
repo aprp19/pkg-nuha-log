@@ -10,8 +10,8 @@
 Open your service's repository and paste:
 
 ```text
-Integrate github.com/aprp19/pkg-nuha-log v0.4.0 into this service.
-Run `go get github.com/aprp19/pkg-nuha-log@v0.4.0`, then read the file
+Integrate github.com/aprp19/pkg-nuha-log v0.4.5 into this service.
+Run `go get github.com/aprp19/pkg-nuha-log@v0.4.5`, then read the file
 docs/INTEGRATE.md inside the directory printed by
 `go list -m -f '{{.Dir}}' github.com/aprp19/pkg-nuha-log`
 and follow "Part 2 — for the agent" exactly. Do not commit.
@@ -22,7 +22,7 @@ Finish with the report that the file asks for.
 
 Before the agent starts:
 
-- [ ] Confirm the log pipeline is on v0.4.0 (hub-logs-service, hub-consumer-service, hub-ingestion-service). Older services silently drop the new fields.
+- [ ] Confirm the log pipeline is on v0.4.0 or later (v0.4.5 adds `actor.attributes`: store it too) (hub-logs-service, hub-consumer-service, hub-ingestion-service). Older services silently drop the new fields.
 
 Decide, and tell the agent if it asks:
 
@@ -58,7 +58,7 @@ You are changing **one service**, not pkg-nuha-log. Make the smallest change tha
 - Do not commit, push, or write real secrets or URLs into tracked files.
 - Do not change authentication or business logic.
 - Do not send logs to Redpanda or write your own sender.
-- **Stop and ask** if: v0.4.0 cannot be downloaded; the service uses neither Echo v4 nor gRPC (Gin, Fiber and plain `net/http` are not supported); or you cannot tell whether routes are authenticated.
+- **Stop and ask** if: v0.4.5 cannot be downloaded; the service uses neither Echo v4 nor gRPC (Gin, Fiber and plain `net/http` are not supported); or you cannot tell whether routes are authenticated.
 
 ### 1. Inspect first
 
@@ -79,7 +79,7 @@ Find and note:
 ### 2. Install
 
 ```bash
-go get github.com/aprp19/pkg-nuha-log@v0.4.0
+go get github.com/aprp19/pkg-nuha-log@v0.4.5
 ```
 
 Upgrading from an older version: `AccessLogEvent.Validate` and `EnsureTimestamp` no longer exist. Remove calls to them.

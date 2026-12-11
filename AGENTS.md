@@ -2,6 +2,8 @@
 
 **Adding activity logging to a service? Follow [docs/INTEGRATE.md](docs/INTEGRATE.md)** — it has the step-by-step agent playbook and the developer's manual checklist. This file is the reference for working on the library itself.
 
+**HRIS services (on-premise, multi-tenant): follow [docs/HRIS.md](docs/HRIS.md).**
+
 For human-readable reference, see [README.md](README.md) and [accesslog/README.md](accesslog/README.md).
 
 ## When to use this
@@ -18,10 +20,10 @@ Add this module to the target service via `go get`. Wire HTTP and/or gRPC interc
 
 ## Install checklist
 
-1. Add the module to the target service (**v0.4.0+**; deploy the pipeline services first, see [docs/UPGRADE-v0.4.0.md](docs/UPGRADE-v0.4.0.md)):
+1. Add the module to the target service (**v0.4.5+**; deploy the pipeline services first, see [docs/UPGRADE-v0.4.0.md](docs/UPGRADE-v0.4.0.md)):
 
    ```bash
-   go get github.com/aprp19/pkg-nuha-log@v0.4.0
+   go get github.com/aprp19/pkg-nuha-log@v0.4.5
    ```
 
 2. Import in Go code:

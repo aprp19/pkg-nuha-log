@@ -71,7 +71,7 @@ func (c *Client) UnaryServerInterceptor(module string) grpc.UnaryServerIntercept
 			event.Actor = captureActorFromGRPCContext(ctx, c)
 			applyTraceFields(&event, traceFieldsFromContext(ctx))
 
-			c.publish(event, func() RequestInfo { return grpcRequestInfo(ctx, info.FullMethod) })
+			c.publish(event, func() RequestInfo { return grpcRequestInfo(ctx, info.FullMethod, req) })
 		}
 
 		completed := false

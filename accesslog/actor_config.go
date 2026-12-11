@@ -23,6 +23,18 @@ type ContextKeys struct {
 	Email  interface{} // default "email"
 	Name   interface{} // default "name"
 	Claims interface{} // default "claims"
+	// Tenant names the value that holds the verified tenant (default none).
+	// Prefer it over TenantHeaders, which a client controls.
+	Tenant interface{}
+}
+
+// AttributeSource says where one Actor attribute comes from. Sources are tried
+// in this order: token claims, the claims map set by auth middleware, context
+// keys, then headers. Headers are set by clients, so treat them as hints.
+type AttributeSource struct {
+	Claims      []string
+	ContextKeys []interface{}
+	Headers     []string
 }
 
 // ActorConfig adjusts the default actor extraction. For every list, nil keeps
@@ -53,9 +65,14 @@ type ActorConfig struct {
 
 	ContextKeys ContextKeys
 
-	// TenantHeaders fill tenant_hub_id (default "tenant-hub-id",
-	// "x-tenant-hub-id"). Clients control headers, so treat the value as a hint.
+	// TenantHeaders fill tenant_hub_id when no verified source (claim, context key,
+	// TenantResolver) has set it (default "tenant-hub-id", "x-tenant-hub-id",
+	// "x-tenant-id"). Clients control headers, so treat the value as a hint.
 	TenantHeaders []string
+
+	// Attributes fill Actor.Attributes, keyed by the attribute name that is
+	// stored on the event. Use it for anything the fixed fields do not cover.
+	Attributes map[string]AttributeSource
 }
 
 func orDefault(values []string, defaults ...string) []string {
@@ -68,10 +85,10 @@ func orDefault(values []string, defaults ...string) []string {
 func (cfg ActorConfig) withDefaults() ActorConfig {
 	cfg.TokenHeaders = orDefault(cfg.TokenHeaders, "Authorization")
 	cfg.CookieNames = orDefault(cfg.CookieNames, "nuha_session", "session")
-	cfg.UserIDClaims = orDefault(cfg.UserIDClaims, "userID", "sub", "id", "user_id")
+	cfg.UserIDClaims = orDefault(cfg.UserIDClaims, "userID", "sub", "id", "user_id", "iduser")
 	cfg.EmailClaims = orDefault(cfg.EmailClaims, "email")
 	cfg.NameClaims = orDefault(cfg.NameClaims, "name", "Name", "username")
-	cfg.TenantHeaders = orDefault(cfg.TenantHeaders, "tenant-hub-id", "x-tenant-hub-id")
+	cfg.TenantHeaders = orDefault(cfg.TenantHeaders, "tenant-hub-id", "x-tenant-hub-id", "x-tenant-id")
 
 	if cfg.ContextKeys.UserID == nil {
 		cfg.ContextKeys.UserID = "userID"

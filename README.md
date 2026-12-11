@@ -5,7 +5,7 @@ Activity logging for Go services. It records who did what on each **Echo (HTTP)*
 Built for multi-tenant SaaS and on-premise installations.
 
 ```bash
-go get github.com/aprp19/pkg-nuha-log@v0.4.0
+go get github.com/aprp19/pkg-nuha-log@v0.4.5
 ```
 
 Requires Go 1.25 or later.
@@ -173,6 +173,7 @@ When the event JSON changes, also update the consumer's event struct, the hub-lo
 |----------|-----|
 | [docs/INTEGRATE.md](docs/INTEGRATE.md) | Adding the package to a service |
 | [docs/UPGRADE-v0.4.0.md](docs/UPGRADE-v0.4.0.md) | Upgrading and deployment order |
+| [docs/HRIS.md](docs/HRIS.md) | HRIS agent playbook (tenant and actor attributes) |
 | [accesslog/README.md](accesslog/README.md) | All options, fields and troubleshooting |
 | [AGENTS.md](AGENTS.md) | Working on the library |
 | [Releases](https://github.com/aprp19/pkg-nuha-log/releases) | What changed in each version |

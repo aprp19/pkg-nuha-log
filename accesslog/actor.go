@@ -48,9 +48,12 @@ func (r actorResolver) fromEcho(c echo.Context) Actor {
 		r.fromClaims(normalizeClaims(echoLookup(c)(r.cfg.ContextKeys.Claims))),
 	)
 
-	if tenant := r.tenantFromHeaders(c.Request().Header.Get); tenant != "" {
-		actor.TenantHubID = strPtr(tenant)
+	if actor.TenantHubID == nil {
+		if tenant := r.tenantFromHeaders(c.Request().Header.Get); tenant != "" {
+			actor.TenantHubID = strPtr(tenant)
+		}
 	}
+	r.headerAttributes(&actor, c.Request().Header.Get)
 
 	return actor
 }
@@ -63,10 +66,13 @@ func (r actorResolver) fromGRPC(ctx context.Context) Actor {
 	)
 
 	if md, ok := metadata.FromIncomingContext(ctx); ok {
-		tenant := r.tenantFromHeaders(func(name string) string { return firstMetadata(md, name) })
-		if tenant != "" {
-			actor.TenantHubID = strPtr(tenant)
+		get := func(name string) string { return firstMetadata(md, name) }
+		if actor.TenantHubID == nil {
+			if tenant := r.tenantFromHeaders(get); tenant != "" {
+				actor.TenantHubID = strPtr(tenant)
+			}
 		}
+		r.headerAttributes(&actor, get)
 	}
 
 	return actor
@@ -106,7 +112,60 @@ func (r actorResolver) fromValues(lookup func(key any) any) Actor {
 		actor.UserName = strPtr(name)
 	}
 
+	if r.cfg.ContextKeys.Tenant != nil {
+		if tenant, ok := stringFromValue(lookup(r.cfg.ContextKeys.Tenant)); ok {
+			actor.TenantHubID = strPtr(tenant)
+		}
+	}
+	for name, src := range r.cfg.Attributes {
+		for _, key := range src.ContextKeys {
+			if value, ok := attributeString(lookup(key)); ok {
+				actor.setAttribute(name, value)
+				break
+			}
+		}
+	}
+
 	return actor
+}
+
+// headerAttributes fills attributes that no trusted source has set.
+func (r actorResolver) headerAttributes(actor *Actor, get func(string) string) {
+	for name, src := range r.cfg.Attributes {
+		if _, ok := actor.Attributes[name]; ok {
+			continue
+		}
+		for _, header := range src.Headers {
+			if value := get(header); value != "" {
+				actor.setAttribute(name, value)
+				break
+			}
+		}
+	}
+}
+
+func (a *Actor) setAttribute(name, value string) {
+	if a.Attributes == nil {
+		a.Attributes = map[string]string{}
+	}
+	a.Attributes[name] = value
+}
+
+// attributeString renders a scalar as text. Maps and slices are skipped.
+func attributeString(val interface{}) (string, bool) {
+	switch v := val.(type) {
+	case nil:
+		return "", false
+	case string:
+		return v, v != ""
+	case bool, int, int32, int64, uint, uint32, uint64, float32, float64:
+		return fmt.Sprint(v), true
+	case fmt.Stringer:
+		s := v.String()
+		return s, s != ""
+	default:
+		return "", false
+	}
 }
 
 func (r actorResolver) fromClaims(claims map[string]interface{}) Actor {
@@ -134,6 +193,16 @@ func (r actorResolver) fromClaims(claims map[string]interface{}) Actor {
 	actor.UserName = first(r.cfg.NameClaims)
 	actor.UserUUID = first(r.cfg.UUIDClaims)
 	actor.TenantHubID = first(r.cfg.TenantClaims)
+	for name, src := range r.cfg.Attributes {
+		for _, key := range src.Claims {
+			if value, ok := claims[key]; ok {
+				if text, ok := attributeString(value); ok {
+					actor.setAttribute(name, text)
+					break
+				}
+			}
+		}
+	}
 
 	return actor
 }
@@ -179,6 +248,16 @@ func mergeActor(base, extra Actor) Actor {
 	}
 	if base.TenantHubID == nil && extra.TenantHubID != nil {
 		base.TenantHubID = extra.TenantHubID
+	}
+	if len(extra.Attributes) > 0 {
+		merged := make(map[string]string, len(base.Attributes)+len(extra.Attributes))
+		for k, v := range extra.Attributes {
+			merged[k] = v
+		}
+		for k, v := range base.Attributes { // base wins
+			merged[k] = v
+		}
+		base.Attributes = merged
 	}
 	return base
 }

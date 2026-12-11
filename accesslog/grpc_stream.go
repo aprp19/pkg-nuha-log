@@ -183,7 +183,7 @@ func (c *Client) StreamServerInterceptor(module string) grpc.StreamServerInterce
 			event.Actor = captureActorFromGRPCContext(streamCtx, c)
 			applyTraceFields(&event, traceFieldsFromContext(streamCtx))
 
-			c.publish(event, func() RequestInfo { return grpcRequestInfo(streamCtx, info.FullMethod) })
+			c.publish(event, func() RequestInfo { return grpcRequestInfo(streamCtx, info.FullMethod, nil) })
 		}
 
 		completed := false
