@@ -2,6 +2,8 @@
 
 - **Developers:** do [Part 1](#part-1--for-the-developer).
 - **AI agents:** follow [Part 2](#part-2--for-the-agent) in the repository of the service being integrated.
+- **Hub and CRM services:** use the prompt and exact code in [Part 3](#part-3--hub-and-crm-services).
+- **HRIS services:** also read [HRIS.md](HRIS.md).
 
 ## Part 1 — for the developer
 
@@ -22,7 +24,7 @@ Finish with the report that the file asks for.
 
 Before the agent starts:
 
-- [ ] Confirm the log pipeline is on v0.4.0 or later (v0.4.5 adds `actor.attributes`: store it too) (hub-logs-service, hub-consumer-service, hub-ingestion-service). Older services silently drop the new fields.
+- [ ] Confirm that the log pipeline (hub-logs-service, hub-consumer-service, hub-ingestion-service) stores the v0.4.0 fields. `actor.attributes` (v0.4.5) and log lines (v0.5.0) need newer versions still. Older services silently drop new fields.
 
 Decide, and tell the agent if it asks:
 
@@ -30,6 +32,7 @@ Decide, and tell the agent if it asks:
 - [ ] **Login method.** Are there public routes, or cookie or API-key logins? If so, a forged token could set the logged user, and the agent must use the safer option.
 - [ ] **Sensitive fields** specific to your service, such as national ID numbers or medical data. Passwords, tokens, secrets, cookies, OTPs and PINs are already hidden. Error messages and plain text are never scanned.
 - [ ] **Caller IP and user agent.** These are personal data and are off unless you ask for them.
+- [ ] **Log lines of each request** (v0.5.0). Off unless you ask for them, because log messages are **not** redacted.
 
 Set these values in every environment (`.env`, Docker Compose, Kubernetes, CI). Never commit the key.
 
@@ -125,6 +128,7 @@ The defaults read `Authorization: Bearer`, the cookies `nuha_session` and `sessi
 | Health or metrics routes are wrapped | `Skip: func(r accesslog.RequestInfo) bool { return r.Path == "/health" }` |
 | Developer asked for caller IP | `Capture: accesslog.CaptureConfig{ClientInfo: true}` |
 | On-premise site sending to a central service | `MaxRetries: 8` |
+| Developer asked for log lines | `Logs: accesslog.LogsConfig{Enabled: true}`, and wrap the zerolog writer: [Log lines on each request](../accesslog/README.md#log-lines-on-each-request) |
 
 ### 5. HTTP (Echo)
 
@@ -278,3 +282,215 @@ End with:
 4. Results of build, vet and tests, with the output of any failure.
 5. What the developer must still do: the unchecked items in Part 1, with this service's variable names and the files where they are set.
 6. Anything you could not verify.
+
+## Part 3 — Hub and CRM services
+
+Hub and CRM services come from the same template, so the steps are the same in each. Follow this part **with** Part 2: it says where each step goes. A project newly created with `setup-withlog.sh` already has all of it.
+
+### Prompt for a hub or CRM service
+
+```text
+Integrate github.com/aprp19/pkg-nuha-log v0.5.0 into this service.
+Run `go get github.com/aprp19/pkg-nuha-log@v0.5.0`, then download and read all of
+https://raw.githubusercontent.com/aprp19/pkg-nuha-log/main/docs/INTEGRATE.md
+(the copy inside the v0.5.0 module does not have Part 3 yet).
+Follow "Part 2 — for the agent", using "Part 3 — Hub and CRM services"
+for the exact files and code. Do not commit.
+Finish with the report that the file asks for.
+```
+
+### Names to use
+
+| Service | `ServiceName` | Module tag |
+|---------|---------------|------------|
+| crm-gateway-service | `crm-gateway-service` | `gateway` |
+| crm-access-service | `crm-access-service` | `access` |
+| crm-organization-service | `crm-organization-service` | `organization` |
+| crm-client-service | `crm-client-service` | `client` |
+| crm-implementation-service | `crm-implementation-service` | `implementation` |
+| crm-ingestion-service | `crm-ingestion-service` | `ingestion` |
+| crm-lead-service | `crm-lead-service` | `lead` |
+| crm-notification-service | `crm-notification-service` | `notification` |
+| crm-report-service | `crm-report-service` | `report` |
+
+Any other service: the repository name, and the last word before `-service`. The Go module name can differ from the repository name (`access`, `organization`, `report`), so take import paths from `go.mod`.
+
+### Which steps apply
+
+| The service | Do |
+|-------------|----|
+| Has no accesslog yet | Steps 1 to 7 |
+| Already has it on an older version | `go get` v0.5.0, then compare with every step. Often missing: the logger and `ErrorResponse` (step 5), the flush (step 4), and HTTP logging where only gRPC is wired |
+| Is gRPC only (crm-lead-service) | Steps 1, 2, 3, 5 and 6, with the [differences below](#crm-lead-service) |
+
+### Step 1 — `internal/config/config.go`
+
+Add `AccessLog *AccessLogConfig` to `Config`, then:
+
+```go
+type AccessLogConfig struct {
+	IngestionURL string
+	IngestAPIKey string
+	Deployment   string
+	InstanceID   string
+}
+```
+
+In `Load()`:
+
+```go
+AccessLog: &AccessLogConfig{
+	IngestionURL: getEnvOrDefault("HUB_INGESTION_URL", ""),
+	IngestAPIKey: getEnvOrDefault("INGEST_API_KEY", ""),
+	Deployment:   getEnvOrDefault("DEPLOYMENT_MODE", ""),
+	InstanceID:   getEnvOrDefault("INSTANCE_ID", ""),
+},
+```
+
+Keep the defaults empty. If a real URL or key is already written there, replace it with `""` and tell the developer in the report: the variables must be set in every environment first, and the key must be changed.
+
+### Step 2 — `internal/bootstrap/accesslog.go` (new file)
+
+```go
+package bootstrap
+
+import (
+	"strings"
+
+	"notification/internal/config" // this service's module name
+
+	"github.com/aprp19/pkg-nuha-log/accesslog"
+)
+
+// AccessLogModule tags every event of this service.
+const AccessLogModule = "notification"
+
+// InitAccessLog creates the activity log client. Call it once.
+func InitAccessLog(cfg *config.Config) *accesslog.Client {
+	return accesslog.NewClient(accesslog.ClientConfig{
+		IngestionURL: cfg.AccessLog.IngestionURL,
+		IngestAPIKey: cfg.AccessLog.IngestAPIKey,
+		ServiceName:  "crm-notification-service",
+		Source: accesslog.Source{
+			Environment: cfg.HTTP.Env,
+			Deployment:  cfg.AccessLog.Deployment,
+			InstanceID:  cfg.AccessLog.InstanceID,
+		},
+		Actor: accesslog.ActorConfig{Priority: accesslog.ActorPriorityContext},
+		Skip:  isLongLived,
+	})
+}
+
+// isLongLived leaves WebSocket and SSE connections out of the log.
+func isLongLived(r accesslog.RequestInfo) bool {
+	return strings.EqualFold(r.Header("Upgrade"), "websocket") ||
+		strings.Contains(r.Header("Accept"), "text/event-stream") ||
+		strings.HasSuffix(r.Path, "/stream")
+}
+```
+
+The template's login needs no other `Actor` settings: it uses the `Authorization` header, the `nuha_session` cookie and the `userID` and `email` context keys, which are all defaults. On public routes a token is not verified, so the logged user is only a hint there.
+
+### Step 3 — `internal/bootstrap/grpc.go`
+
+Take the client as a parameter. Replace `grpc.UnaryInterceptor(...)`:
+
+```go
+func InitGRPC(cfg *config.Config, logClient *accesslog.Client) (*grpc.Server, net.Listener, error) {
+	// ...
+	grpcServer := grpc.NewServer(
+		grpc.ChainUnaryInterceptor(
+			middleware.GRPCAuthInterceptor(cfg),
+			logClient.UnaryServerInterceptor(AccessLogModule),
+		),
+		grpc.ChainStreamInterceptor(
+			logClient.StreamServerInterceptor(AccessLogModule),
+		),
+	)
+```
+
+If the service has a stream auth interceptor, put it before the log interceptor.
+
+### Step 4 — `internal/server/server.go`
+
+Add `AccessLog *accesslog.Client` to `ServerManager`. In `NewServerManager`:
+
+```go
+logClient := bootstrap.InitAccessLog(cfg)
+accessLog := logClient.GroupWrapper(bootstrap.AccessLogModule)
+
+api := e.Group("/api/v1")
+api.Use(accessLog)
+
+protectedAPI := e.Group("/api/v1")
+protectedAPI.Use(middleware.AuthMiddleware(cfg)) // auth first
+protectedAPI.Use(accessLog)
+
+// ...
+grpcServer, grpcListener, err := bootstrap.InitGRPC(cfg, logClient)
+```
+
+This logs every route in both groups. Do **not** also wrap single routes with `wrap(...)`: each request would be logged twice. Keep the service's own group paths.
+
+Set `AccessLog: logClient` in the returned `ServerManager`. At the end of `Shutdown`, after `s.GRPC.GracefulStop()`:
+
+```go
+flushCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+defer cancel()
+if err := s.AccessLog.Shutdown(flushCtx); err != nil {
+	logger.Warn().Err(err).Msg("Activity logs not fully flushed")
+}
+```
+
+Older services ask `Are you sure you want to shutdown the server? (Y/N)` when they receive a stop signal. In a container nobody can answer, so the process is killed and the flush never runs. Do not change that yourself; name it in the report. The developer can copy `Run` from a project created with `setup-withlog.sh`.
+
+### Step 5 — errors
+
+`pkg/logger/logger.go`: import `nuhalog "github.com/aprp19/pkg-nuha-log/logger"` and change one line:
+
+```go
+Error = nuhalog.Error
+```
+
+`pkg/utils/utils.go`: first lines of `ErrorResponse`:
+
+```go
+if statusCode >= 500 {
+	logger.Error().Str("reason", reason).Msg(message)
+}
+```
+
+In gRPC handlers, log before returning `codes.Internal` or `codes.Unknown`, and only there. If the build fails on `Int32`, use `Int("key", int(value))`.
+
+### Step 6 — calls to other services
+
+Add the client interceptors to every `grpc.NewClient`. Common places: `DefaultClientDialOptions` in `pkg/grpc/auth.go`, `initAuthClient` in `internal/middleware/auth_middleware.go`, and `routes.go`.
+
+```go
+grpc.WithChainUnaryInterceptor(
+	accesslog.UnaryClientInterceptor(),
+	AuthClientInterceptor(), // keep the existing ones
+),
+grpc.WithChainStreamInterceptor(accesslog.StreamClientInterceptor()),
+```
+
+For HTTP, call `accesslog.InjectHTTPOutgoing(req)` for our own services only, not for third parties or presigned upload URLs.
+
+### Step 7 — check
+
+Do [Verify](#10-verify) and [Report](#11-report). Then the developer calls one endpoint through crm-gateway-service and finds the gateway and the service in the logs UI under the same `trace_id`.
+
+### crm-lead-service
+
+It has no HTTP server and starts in `internal/app/app.go`:
+
+- `internal/config/config.go` uses struct tags. Add `HubIngestionURL string` with `env:"HUB_INGESTION_URL"`, and the other variables the same way. The environment is `cfg.ENV`.
+- Leave out `Skip`. Create the client in `New`, keep it on `App`, and chain the interceptors in the `grpc.NewServer` call there.
+- `main` can exit as soon as `Serve` returns, before `App.Shutdown` finishes. Flush in both places; calling `Shutdown` twice is safe:
+
+  ```go
+  // in App.Shutdown after GracefulStop, and in App.Run after Serve returns
+  a.flushAccessLog()
+  ```
+
+  where `flushAccessLog` holds the 10-second `Shutdown` block from step 4.

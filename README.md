@@ -12,6 +12,8 @@ Requires Go 1.25 or later.
 
 > **Adding this to a service?** Follow **[docs/INTEGRATE.md](docs/INTEGRATE.md)**: a prompt for your AI agent and the steps you do by hand.
 >
+> **Hub or CRM service?** Go straight to **[Part 3](docs/INTEGRATE.md#part-3--hub-and-crm-services)**: exact files and code for the shared template.
+>
 > **Upgrading from v0.3.x?** Deploy the log pipeline first, then read **[docs/UPGRADE-v0.4.0.md](docs/UPGRADE-v0.4.0.md)**.
 
 ## How it works
@@ -116,6 +118,18 @@ logger.Error().Str("invoice_id", id).Err(err).Msg("failed to load invoice")
 
 Log server failures only (HTTP 500 and above, gRPC `Internal` or `Unknown`).
 
+## Record log lines
+
+Off by default. Shows what was logged while a request was handled:
+
+```go
+log.Logger = log.Output(logger.CaptureLines(zerolog.ConsoleWriter{Out: os.Stderr})) // pkg-nuha-log/logger
+
+accesslog.ClientConfig{Logs: accesslog.LogsConfig{Enabled: true}}
+```
+
+Log messages are **not** redacted. Read [Log lines on each request](accesslog/README.md#log-lines-on-each-request) before turning it on.
+
 ## Security and privacy
 
 - Passwords, tokens, secrets, cookies, API keys, OTPs and PINs are **redacted before the event leaves your service**. Add your own with `RedactKeys`.
@@ -133,6 +147,7 @@ Only `ServiceName` and a destination are required.
 | What is recorded, and size limits | `Capture`, `MaxResponseBytes` |
 | Which requests are logged | `Skip`, `SkipMethods`, `Disabled` |
 | Redaction | `RedactKeys`, `RedactMatch` |
+| Log lines of each request | `Logs` |
 | Delivery | `Sender`, `QueueSize`, `Workers`, `MaxRetries`, `SendTimeout`, `OnError` |
 
 All options and defaults: [accesslog/README.md](accesslog/README.md#configuration-options).
@@ -171,7 +186,7 @@ When the event JSON changes, also update the consumer's event struct, the hub-lo
 
 | Document | For |
 |----------|-----|
-| [docs/INTEGRATE.md](docs/INTEGRATE.md) | Adding the package to a service |
+| [docs/INTEGRATE.md](docs/INTEGRATE.md) | Adding the package to a service, with a [hub and CRM recipe](docs/INTEGRATE.md#part-3--hub-and-crm-services) |
 | [docs/UPGRADE-v0.4.0.md](docs/UPGRADE-v0.4.0.md) | Upgrading and deployment order |
 | [docs/HRIS.md](docs/HRIS.md) | HRIS agent playbook (tenant and actor attributes) |
 | [accesslog/README.md](accesslog/README.md) | All options, fields and troubleshooting |

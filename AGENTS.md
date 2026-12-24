@@ -2,6 +2,8 @@
 
 **Adding activity logging to a service? Follow [docs/INTEGRATE.md](docs/INTEGRATE.md)** — it has the step-by-step agent playbook and the developer's manual checklist. This file is the reference for working on the library itself.
 
+**Hub and CRM services: use the exact files and code in [Part 3 of INTEGRATE.md](docs/INTEGRATE.md#part-3--hub-and-crm-services).** All of them share one template.
+
 **HRIS services (on-premise, multi-tenant): follow [docs/HRIS.md](docs/HRIS.md).**
 
 For human-readable reference, see [README.md](README.md) and [accesslog/README.md](accesslog/README.md).
@@ -91,7 +93,14 @@ grpcServer := grpc.NewServer(
 | Service | Module tag |
 |---------|------------|
 | crm-gateway-service | `"gateway"` |
+| crm-access-service | `"access"` |
 | crm-organization-service | `"organization"` |
+| crm-client-service | `"client"` |
+| crm-implementation-service | `"implementation"` |
+| crm-ingestion-service | `"ingestion"` |
+| crm-lead-service | `"lead"` |
+| crm-notification-service | `"notification"` |
+| crm-report-service | `"report"` |
 | hub-gateway-service | per route module (e.g. recruitment) + gRPC `"gateway"` |
 | hub-organization-service | `"organization"` |
 | hub-user-service | `"user"` |
@@ -100,9 +109,11 @@ grpcServer := grpc.NewServer(
 
 ## CRM-specific patterns
 
+Step-by-step wiring for every CRM service: [INTEGRATE.md, Part 3](docs/INTEGRATE.md#part-3--hub-and-crm-services).
+
 ### Gateway (crm-gateway-service)
 
-Register in `internal/bootstrap/grpc.go` with module `"gateway"`.
+Create one client in `internal/server/server.go`. Use it for the HTTP groups and pass it to `internal/bootstrap/grpc.go`, with module `"gateway"`. WebSocket and SSE routes are left out with `Skip`.
 
 ### Organization dispatch RPC (request_code)
 
@@ -208,9 +219,10 @@ Handlers that return `ctx.JSON(http.StatusInternalServerError, ...)` must call `
 | nuha-auth | `pkg/logger` → nuhalog | yes (`statusCode >= 500`) | yes (`google-auth/grpc`) |
 | hub-ingestion-service | N/A (consumer) | N/A | N/A |
 | hub-consumer-service | N/A (consumer) | N/A | N/A |
-| crm-* producers | deferred | — | — |
+| crm-gateway, crm-access, crm-organization | not yet: on v0.3.x, `pkg/logger.Error` is raw zerolog | no | — |
+| other crm-* services | accesslog not integrated yet | — | — |
 
-crm-gateway-service still uses raw `zerolog` for `pkg/logger.Error` until migrated separately.
+CRM status as of 2026-12-24. Update a row when its service follows [INTEGRATE.md, Part 3](docs/INTEGRATE.md#part-3--hub-and-crm-services).
 
 ### Logger verification (producers)
 
