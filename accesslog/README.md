@@ -7,7 +7,7 @@ Client library that captures controller-level **activity logs** and sends them t
 ## Installation
 
 ```bash
-go get github.com/aprp19/pkg-nuha-log@v0.4.5
+go get github.com/aprp19/pkg-nuha-log@v0.4.6
 ```
 
 ```go
@@ -345,6 +345,8 @@ accesslog.SetErrorResponse(c, map[string]interface{}{
 Values are replaced with `[REDACTED]` in request parameters, metadata, response bodies and error context, including fields inside structs. Matching ignores case, `-` and `_`.
 
 Built-in keys: `password`, `new_password`, `old_password`, `current_password`, `confirm_password`, `password_confirmation`, `token`, `access_token`, `refresh_token`, `id_token`, `document_token`, `authorization`, `proxy_authorization`, `cookie`, `set_cookie`, `grpcgateway_authorization`, `grpcgateway_cookie`, `secret`, `client_secret`, `private_key`, `api_key`, `x_api_key`, `x_ingest_key`, `access_code`, `otp`, `pin`.
+
+Variants of these are redacted too: any key containing `password`, `passwd`, `secret` or `token` (`password_new`, `secret_key`), and any key with `otp`, `otps`, `pin` or `pins` as a whole word, split on `_`, `-` and camelCase (`code_otp`, `newPin`, but not `mapping_id`). This also hides harmless fields such as `token_expired_at`.
 
 Add more with `RedactKeys` or `RedactMatch`. Free text is **not** scanned: error messages, causes and non-JSON bodies are logged as they are.
 

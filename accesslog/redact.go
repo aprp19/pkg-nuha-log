@@ -10,7 +10,8 @@ import (
 const redactedValue = "[REDACTED]"
 
 // defaultSensitiveKeys are always redacted. Matching ignores case, "-" and "_",
-// so "access_token", "accessToken" and "Access-Token" are the same key.
+// so "access_token", "accessToken" and "Access-Token" are the same key. See
+// redact_words.go for the variants of these names that are redacted too.
 var defaultSensitiveKeys = []string{
 	"password", "new_password", "old_password", "current_password",
 	"confirm_password", "password_confirmation",
@@ -58,7 +59,8 @@ func appendNormalizedKey[T string | []byte](dst []byte, key T) []byte {
 // Both matchers run for every key of every event, so they must not allocate.
 func (r *redactor) isSensitive(key string) bool {
 	var buf [64]byte
-	if _, ok := r.keys[string(appendNormalizedKey(buf[:0], key))]; ok {
+	normalized := appendNormalizedKey(buf[:0], key)
+	if _, ok := r.keys[string(normalized)]; ok || hasSensitivePart(normalized) || hasSensitiveWord(key) {
 		return true
 	}
 	return r.match != nil && r.match(key)
@@ -66,7 +68,8 @@ func (r *redactor) isSensitive(key string) bool {
 
 func (r *redactor) isSensitiveBytes(key []byte) bool {
 	var buf [64]byte
-	if _, ok := r.keys[string(appendNormalizedKey(buf[:0], key))]; ok {
+	normalized := appendNormalizedKey(buf[:0], key)
+	if _, ok := r.keys[string(normalized)]; ok || hasSensitivePart(normalized) || hasSensitiveWord(key) {
 		return true
 	}
 	return r.match != nil && r.match(string(key))

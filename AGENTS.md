@@ -20,10 +20,10 @@ Add this module to the target service via `go get`. Wire HTTP and/or gRPC interc
 
 ## Install checklist
 
-1. Add the module to the target service (**v0.4.5+**; deploy the pipeline services first, see [docs/UPGRADE-v0.4.0.md](docs/UPGRADE-v0.4.0.md)):
+1. Add the module to the target service (**v0.4.6+**; deploy the pipeline services first, see [docs/UPGRADE-v0.4.0.md](docs/UPGRADE-v0.4.0.md)):
 
    ```bash
-   go get github.com/aprp19/pkg-nuha-log@v0.4.5
+   go get github.com/aprp19/pkg-nuha-log@v0.4.6
    ```
 
 2. Import in Go code:
