@@ -9,7 +9,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: stable
-      - run: go get github.com/aprp19/pkg-nuha-log@${{ github.ref_name }}
+      # go get needs a module, so fetch the tag from an empty one.
+      - run: |
+          cd "$(mktemp -d)"
+          go mod init prime
+          go get github.com/aprp19/pkg-nuha-log@${{ github.ref_name }}
       - run: |
           curl -sf "https://proxy.golang.org/github.com/aprp19/pkg-nuha-log/@v/${{ github.ref_name }}.info"
           curl -sf "https://sum.golang.org/lookup/github.com/aprp19/pkg-nuha-log@${{ github.ref_name }}"
