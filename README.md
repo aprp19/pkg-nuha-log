@@ -5,7 +5,7 @@ Activity logging for Go services. It records who did what on each **Echo (HTTP)*
 Built for multi-tenant SaaS and on-premise installations.
 
 ```bash
-go get github.com/aprp19/pkg-nuha-log@v0.4.6
+go get github.com/aprp19/pkg-nuha-log@v0.5.0
 ```
 
 Requires Go 1.25 or later.

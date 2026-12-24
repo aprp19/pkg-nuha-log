@@ -149,6 +149,7 @@ func (c *Client) StreamServerInterceptor(module string) grpc.StreamServerInterce
 			return handler(srv, wrapped)
 		}
 
+		c.captureLines(streamCtx)
 		capture := &streamCapture{}
 		wrapped.capture = capture
 
@@ -179,6 +180,7 @@ func (c *Client) StreamServerInterceptor(module string) grpc.StreamServerInterce
 			event.ResponseBytes = capture.responseBytes
 			c.describeGRPC(streamCtx, &event)
 			describeError(event.Error, err, stack)
+			c.addLines(&event, streamCtx)
 
 			event.Actor = captureActorFromGRPCContext(streamCtx, c)
 			applyTraceFields(&event, traceFieldsFromContext(streamCtx))

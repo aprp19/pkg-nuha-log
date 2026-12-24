@@ -7,7 +7,7 @@ Client library that captures controller-level **activity logs** and sends them t
 ## Installation
 
 ```bash
-go get github.com/aprp19/pkg-nuha-log@v0.4.6
+go get github.com/aprp19/pkg-nuha-log@v0.5.0
 ```
 
 ```go
@@ -63,6 +63,7 @@ Only `ServiceName` and a destination (`IngestionURL` or `Sender`) are needed. Ze
 | `MaxResponseBytes` | 64 KiB | Largest logged response body |
 | `Capture` | all but client info | Switches for bodies, metadata and client info; size limits |
 | `RequestIDHeaders` | `X-Request-Id` | Headers or metadata holding a request ID |
+| `Logs` | off | Record log lines on each request, see [Log lines](#log-lines-on-each-request) |
 | `RedactKeys`, `RedactMatch` | none | Redact more keys (built-in keys cannot be removed) |
 | `Actor` | nuha-auth rules | Token, claim, cookie, header and context key names |
 | `ActorExtractor`, `HTTPActorExtractor` | none | Custom actor extraction |
@@ -93,6 +94,22 @@ For streaming RPCs, `response_body` is the **first** message sent. Messages over
 ### Efficiency
 
 Bodies are never decoded. They are checked, redacted in place on the raw bytes, and sent as they are. Measure with `go test ./accesslog -run '^$' -bench .`
+
+## Log lines on each request
+
+Shows what was logged while a request was handled, in the log hub's **Logs** tab. Two steps, at startup:
+
+```go
+log.Logger = log.Output(logger.CaptureLines(zerolog.ConsoleWriter{Out: os.Stderr})) // pkg-nuha-log/logger
+
+accesslog.ClientConfig{Logs: accesslog.LogsConfig{Enabled: true}}
+```
+
+Every zerolog call that reaches that writer is recorded, including `log.Info()` and `logger.Error()`, at the logger's own level. Output is unchanged. Not recorded: a logger built with its own writer, lines from goroutines the handler starts, and lines outside a request.
+
+**Messages are not redacted, and neither is a secret inside a text field under another key, such as an error string that holds a URL.** Check log calls for passwords and one-time codes before turning this on. Fields are redacted by key name, and query strings are cut from `url`, `baseURL`, `path` and `originalUrl`.
+
+A request keeps at most 100 lines and 32 KiB (`MaxLines`, `MaxBytes`); the oldest are dropped first and counted. A message and a line's fields are each cut at 4 KiB. The log hub needs hub-logs-service and hub-consumer-service versions that store log lines; older ones discard them.
 
 ## Source: SaaS and on-premise
 

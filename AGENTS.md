@@ -20,10 +20,10 @@ Add this module to the target service via `go get`. Wire HTTP and/or gRPC interc
 
 ## Install checklist
 
-1. Add the module to the target service (**v0.4.6+**; deploy the pipeline services first, see [docs/UPGRADE-v0.4.0.md](docs/UPGRADE-v0.4.0.md)):
+1. Add the module to the target service (**v0.5.0+**; deploy the pipeline services first, see [docs/UPGRADE-v0.4.0.md](docs/UPGRADE-v0.4.0.md)):
 
    ```bash
-   go get github.com/aprp19/pkg-nuha-log@v0.4.6
+   go get github.com/aprp19/pkg-nuha-log@v0.5.0
    ```
 
 2. Import in Go code:
@@ -121,6 +121,10 @@ For messages implementing `GetRequestCode() string`:
 Events POST to `{HUB_INGESTION_URL}/api/logs` as JSON (`AccessLogEvent`). See [accesslog/README.md](accesslog/README.md) for field reference.
 
 Sensitive keys (passwords, tokens, secrets, cookies, OTPs and more) are redacted; extend with `ClientConfig.RedactKeys`. Full list: [accesslog/README.md](accesslog/README.md#sensitive-data-redaction).
+
+## Log lines on each request (v0.5.0+)
+
+Opt-in: wrap zerolog's writer with `logger.CaptureLines` and set `ClientConfig.Logs.Enabled`. See [accesslog/README.md](accesslog/README.md#log-lines-on-each-request). Messages are not redacted.
 
 ## Structured error capture
 

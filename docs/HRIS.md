@@ -4,7 +4,7 @@ For AI agents adding or fixing activity logs in the HRIS services (`hris-gateway
 
 **Rule: never change pkg-nuha-log for an HRIS need.** Everything below is configuration in the service's own repository. If something cannot be expressed with `ClientConfig`, stop and report it.
 
-Requires **v0.4.6+** (`go get github.com/aprp19/pkg-nuha-log@v0.4.6`).
+Requires **v0.5.0+** (`go get github.com/aprp19/pkg-nuha-log@v0.5.0`).
 
 ## How HRIS is shaped
 
@@ -80,7 +80,7 @@ Add `Capture: accesslog.CaptureConfig{DisableMetadata: true}` to any gRPC server
 
 ### hris-ess (gRPC, not yet integrated)
 
-1. `go get` v0.4.6 and run `go mod tidy`.
+1. `go get` v0.5.0 and run `go mod tidy`.
 2. Build the client as in the shared config. Tenant arrives in the `x-tenant-id` metadata key, which is a default tenant header, so no resolver is needed.
 3. Register `logClient.UnaryServerInterceptor("ess")` **inside** the existing auth interceptor (`ChainUnaryInterceptor(authInterceptor, logInterceptor)`).
 4. Route `Error` logging through `github.com/aprp19/pkg-nuha-log/logger` (see AGENTS.md "Producer logger wiring").

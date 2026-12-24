@@ -13,6 +13,7 @@ type ErrorBag struct {
 	mu      sync.Mutex
 	message string
 	fields  map[string]interface{}
+	lines   *lineBuffer
 }
 
 // SetMessage stores the human-readable failure reason.

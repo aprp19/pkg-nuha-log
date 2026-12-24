@@ -33,6 +33,7 @@ func (c *Client) UnaryServerInterceptor(module string) grpc.UnaryServerIntercept
 		if c.disabled {
 			return handler(ctx, req)
 		}
+		c.captureLines(ctx)
 
 		record := func(resp interface{}, err error, stack []byte) {
 			requestCode := ""
@@ -67,6 +68,7 @@ func (c *Client) UnaryServerInterceptor(module string) grpc.UnaryServerIntercept
 			event.ResponseBytes = int64(protoSize(resp))
 			c.describeGRPC(ctx, &event)
 			describeError(event.Error, err, stack)
+			c.addLines(&event, ctx)
 
 			event.Actor = captureActorFromGRPCContext(ctx, c)
 			applyTraceFields(&event, traceFieldsFromContext(ctx))

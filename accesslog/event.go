@@ -70,4 +70,7 @@ type AccessLogEvent struct {
 	ResponseBytes int64  `json:"response_bytes,omitempty" bson:"response_bytes,omitempty"`
 	GRPCCode      string `json:"grpc_code,omitempty" bson:"grpc_code,omitempty"`
 	Timestamp     string `json:"timestamp"`
+	// Logs are the lines written during the request, when ClientConfig.Logs is on.
+	Logs        []LogLine `json:"logs,omitempty"`
+	LogsDropped int       `json:"logs_dropped,omitempty"`
 }

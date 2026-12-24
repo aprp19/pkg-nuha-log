@@ -57,6 +57,9 @@ type ClientConfig struct {
 	// code can derive. Its entries replace the same names found by ActorConfig.
 	AttributeResolver func(info RequestInfo) map[string]string
 
+	// Logs records the lines logged during each request. Off by default.
+	Logs LogsConfig
+
 	// RedactKeys are redacted in addition to the built-in keys.
 	RedactKeys []string
 	// RedactMatch redacts any further key for which it returns true.
@@ -95,6 +98,7 @@ type ClientConfig struct {
 
 // Client captures activity logs and delivers them in the background.
 type Client struct {
+	logs             LogsConfig
 	serviceName      string
 	maxResponseBytes int
 	skipMethods      func(fullMethod string) bool
@@ -158,6 +162,7 @@ func NewClient(cfg ClientConfig) *Client {
 		tenantResolver:   cfg.TenantResolver,
 		attrResolver:     cfg.AttributeResolver,
 		source:           resolveSource(cfg.Source),
+		logs:             cfg.Logs,
 		redact:           newRedactor(cfg.RedactKeys, cfg.RedactMatch),
 		capture:          capture,
 		disabled:         cfg.Disabled,
@@ -254,6 +259,7 @@ func (c *Client) Wrap(module string, h echo.HandlerFunc) echo.HandlerFunc {
 		if c.disabled {
 			return h(ctx)
 		}
+		c.captureLines(reqCtx)
 
 		cacheRequestBodyLimit(ctx, c.capture.MaxCaptureBytes)
 		buf := newResponseBuffer(ctx.Response().Writer, c.capture.MaxCaptureBytes)
@@ -286,6 +292,7 @@ func (c *Client) Wrap(module string, h echo.HandlerFunc) echo.HandlerFunc {
 				event.Client = &ClientInfo{IP: ctx.RealIP(), UserAgent: ctx.Request().UserAgent()}
 			}
 			describeError(event.Error, handlerErr, stack)
+			c.addLines(&event, reqCtx)
 			setDurationFromStart(&event, start)
 
 			event.Actor = c.captureHTTPActor(ctx)
